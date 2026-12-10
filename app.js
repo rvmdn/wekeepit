@@ -1309,6 +1309,17 @@
           await loadFoldersAndDocuments();
         }
       });
+      realtimeEventSource.addEventListener('uam_updated', async (e) => {
+        try {
+          const data = JSON.parse(e.data || '{}');
+          if (data.user) {
+            currentUser = { ...currentUser, ...data.user };
+            applyUserSession(currentUser, true);
+            await syncCardsFromServer();
+            alertToast('Hak akses / peran Anda diperbarui oleh Admin.');
+          }
+        } catch (_) {}
+      });
     } catch (_) {}
   }
 

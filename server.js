@@ -1009,6 +1009,7 @@ function createServerApp(options = {}) {
             }
           }
           broadcastEvent('presence_updated', { users: getActivePresenceList() });
+          broadcastToUser(updated.username, 'uam_updated', { user: updated });
           sendJson(res, 200, { success: true, user: updated });
           return;
         } catch (err) {
