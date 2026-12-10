@@ -7,9 +7,12 @@ echo  WeKeepIt - Team Server Mode (Multi-User + LAN Access)
 echo =========================================================
 echo.
 
-set HOST=0.0.0.0
+set HOST=::
 set ALLOW_REMOTE_HOST=true
 set AUTH_ENABLED=true
+if "%SSL_PASSPHRASE%"=="" set SSL_PASSPHRASE=wekeepit123
+
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ensure-tls-cert.ps1"
 
 if exist "%~dp0wekeepit.pfx" goto use_pfx
 if exist "%~dp0wekeepit.key" (

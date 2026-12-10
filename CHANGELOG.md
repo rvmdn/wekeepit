@@ -5,6 +5,40 @@ Format ini mengacu pada [Keep a Changelog](https://keepachangelog.com/id/1.0.0/)
 
 ---
 
+## [2.8.0] - 2026-12-10
+
+### Ditambahkan (Added)
+- **UAM (User Access Management) — Role `lead` (`Lead / QA`), Akses Tab Menu, & Multi-Project Scope**:
+  - Menambahkan role **`lead`** di antara `admin` dan `editor` dengan izin akses tab kolaborasi (`WeDocIt` & `WeRecordIt`).
+  - Mendukung pengaturan akses per tab menu (`allowedTabs`) dan per projek (`projects[]`, default `['*']` agar data & akun lama tetap aman tanpa error) di modal *Kelola Pengguna Tim*.
+  - Menambahkan atribut `project` pada kartu (default `'General'`), filter projek di bar navigasi, badge projek di kartu, serta pembatasan visibilitas di `/api/cards` dan MCP (`wekeepit`).
+- **One-Click Stdio MCP Bridge Installer (`/api/auth/mcp-stdio-*`)**:
+  - Menambahkan tombol **🚀 Copy Setup MCP** dan **⬇️ Download MCP (.ps1)** di modal Profil Saya untuk memasang bridge Stdio MCP WeKeepIt ke Antigravity di komputer client mana pun.
+- **Modal Tentang WeKeepIt (`ℹ️ About`)**:
+  - Menampilkan ringkasan fitur, status runtime, endpoint MCP, dan daftar lengkap tech stack aplikasi.
+- **SSE Auto-Reconnect dengan Exponential Backoff**:
+  - `EventSource` di `/api/events` otomatis menyambung ulang bertahap (`3s → 6s → 12s → 24s → 30s`) dan menyinkronkan perubahan kartu (`syncCardsFromServer`) saat koneksi pulih.
+
+### Diperbaiki (Fixed)
+- **Kanban Glossy & Acrylic/Ocean Hover**: Memperbaiki efek glossy sweep kartu `Urgent` agar tetap terkunci di dalam `.kanban-card` (`position: relative; overflow: hidden`), memperbaiki bocornya gradien kartu `High` pada mode *Acrylic Blur*, serta mencegah hover tema *Deep Ocean* menimpa warna border kartu prioritas.
+- **Header Ringkas**: Mengubah tombol Tema dan Widget menjadi *icon-only + tooltip* agar kolom pencarian lebih lega.
+
+---
+
+## [2.7.1] - 2026-12-04
+
+### Ditambahkan (Added)
+- **Remote Streamable HTTP MCP (`/mcp`) & Modul `mcp-handler.js`**: Mendukung koneksi AI client (Antigravity, dll.) per pengguna dengan 7 tool terintegrasi (`search_wekeepit`, `list_cards`, `get_card`, `list_documents`, `get_document_text`, `create_card`, `update_card`), patuh RBAC (`Viewer` read-only, `Editor`/`Admin` read+write) serta broadcast SSE otomatis ke browser tim.
+- **Tombol `📋 Salin Config MCP` di Profil Saya**: Setiap pengguna dapat menyalin konfigurasi `mcpServers` siap pakai beserta token sesi pribadinya ke clipboard.
+- **Editor Tabel Visual & Modal Preview Detail Lebar**: Mendukung tampilan tabel Markdown di kartu Notice Board, editor tabel bergaya spreadsheet (tambah/hapus baris & kolom), ukuran kartu seragam pada Grid dengan indikator *Lihat Selengkapnya*, serta bingkai prioritas bergaya game-rarity (`Urgent` Mythic/Legendary hingga `Low` Common).
+
+### Diperbaiki (Fixed)
+- **Filter Tag `#` Eksklusif**: Klik chip/pill tag kini menyertakan `#` dan hanya mencocokkan tag kartu secara persis tanpa ikut menyaring metadata key/teks bernama sama.
+- **Buka Dokumen di Client**: Membuka dokumen dari browser client remote kini mengunduh/membuka langsung di perangkat client via `/api/vault/download?inline=1` (tidak lagi memicu Explorer di komputer server), serta mendukung **Baca Teks** untuk lampiran dokumen Vault.
+- **Isolasi `defaultVaultDir` saat Pengujian**: Mencegah proses test menghapus file di `D:\WeKeepIt-Vault\_images`.
+
+---
+
 ## [2.7.0] - 2026-11-27
 
 ### Ditambahkan (Added)

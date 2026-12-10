@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WeKeepIt v2.6.0 - Personal Work Board &amp; Document Explorer</title>
+  <title>WeKeepIt v2.7.0 - Personal Work Board &amp; Document Explorer</title>
   <link rel="stylesheet" href="style.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📌</text></svg>">
 </head>
@@ -15,7 +15,7 @@
         <div class="logo-group">
           <span class="logo-icon">📌</span>
           <h1 class="logo-text">WeKeepIt</h1>
-          <span class="version-tag">v2.6</span>
+          <span class="version-tag">v2.7</span>
         </div>
       </div>
 
@@ -45,8 +45,8 @@
           <span>➕</span> <span class="btn-text">Catatan Baru</span>
         </button>
         <div class="theme-dropdown-container">
-          <button id="themeToggleBtn" class="btn btn-secondary" title="Pilih Tema &amp; Tampilan">
-            <span>🎨</span> <span id="themeLabel" class="btn-text">Tema</span>
+          <button id="themeToggleBtn" class="btn btn-icon-only" title="Pilih Tema &amp; Tampilan">
+            <span>🎨</span><span id="themeLabel" class="btn-text" style="display: none;">Tema</span>
           </button>
           <div id="themeMenuDropdown" class="theme-menu-dropdown hidden">
             <div class="theme-menu-header">
@@ -69,8 +69,8 @@
             </div>
           </div>
         </div>
-        <button id="widgetModeBtn" class="btn btn-secondary" title="Mode Widget Ringkas">
-          <span>🪟</span> <span class="btn-label btn-text">Widget</span>
+        <button id="widgetModeBtn" class="btn btn-icon-only" title="Mode Widget Ringkas">
+          <span>🪟</span><span class="btn-label btn-text" style="display: none;">Widget</span>
         </button>
         <button id="manageSchemaBtn" class="btn btn-icon-only" title="Kelola Metadata">
           ⚙️
@@ -81,6 +81,9 @@
         <button id="archiveModalBtn" class="btn btn-icon-only" title="Kotak Arsip & Sampah (Soft Delete)" style="position: relative;">
           <span>📦</span>
           <span id="archiveCountBadge" class="archive-header-badge" style="display: none;">0</span>
+        </button>
+        <button id="aboutModalBtn" class="btn btn-icon-only" title="Tentang WeKeepIt (About)">
+          ℹ️
         </button>
         <div id="onlinePresenceBar" class="online-presence-bar" style="display: none;" title="Pengguna yang sedang online"></div>
         <div id="authUserPill" class="auth-user-pill" style="display: none;">
@@ -115,6 +118,12 @@
         <button class="domain-tab" id="tabDomainSearch" data-domain="search">
           🔍 Hasil Pencarian <span class="tab-count" id="countSearchResults" style="display: none;">0</span>
         </button>
+        <button class="domain-tab" id="tabDomainWedocit" data-domain="wedocit" style="display: none;">
+          🧪 WeDocIt
+        </button>
+        <button class="domain-tab" id="tabDomainWerecordit" data-domain="werecordit" style="display: none;">
+          🎬 WeRecordIt
+        </button>
       </div>
 
       <div class="nav-spacer"></div>
@@ -137,6 +146,10 @@
           ✅ Checklist <span class="tab-count" id="countChecklist">0</span>
         </button>
       </div>
+
+      <select id="projectFilterSelect" class="form-select project-filter-select" title="Filter berdasarkan Projek">
+        <option value="all">📂 Semua Projek</option>
+      </select>
 
       <div class="view-density-toggle" id="viewDensityToggle">
         <button class="density-btn active" data-density="normal" title="Tampilan Grid Rapi">Grid</button>
@@ -522,6 +535,22 @@
         </div>
       </div>
 
+      <!-- ================= VIEW 4: COLLAB STUDIO (WEDOCIT / WERECORDIT) ================= -->
+      <div id="studioCollabView" class="view-panel" style="display: none;">
+        <div class="stat-card" style="padding: 20px; max-width: 760px; margin: 12px auto;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <h2 id="studioCollabTitle" style="margin: 0 0 6px 0; font-size: 1.15rem;">🧪 WeDocIt Studio</h2>
+              <p id="studioCollabDesc" style="margin: 0; font-size: 0.85rem; color: var(--text-secondary);">Panel kolaborasi terintegrasi untuk role Admin, Lead / QA, atau pengguna yang diberi akses tab via UAM.</p>
+            </div>
+            <span id="studioCollabBadge" class="auth-role-badge role-lead">UAM Enabled</span>
+          </div>
+          <div id="studioCollabBody" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-subtle); font-size: 0.84rem; color: var(--text-secondary);">
+            Siap dihubungkan ke endpoint lokal WeDocIt (<code>:4400</code>) dan WeRecordIt (<code>:4500</code>).
+          </div>
+        </div>
+      </div>
+
     </main>
   </div>
 
@@ -598,6 +627,12 @@
                 <option value="Low">☕ Low / Rendah (P3)</option>
               </select>
             </div>
+            <div class="form-group flex-1" id="formProjectRow">
+              <label for="formProject" class="form-label">📂 Projek</label>
+              <select id="formProject" class="form-select">
+                <option value="General">General</option>
+              </select>
+            </div>
           </div>
 
           <!-- Tanggal Mulai & Tenggat Waktu (Start Date & Due Date) -->
@@ -631,10 +666,22 @@
             <input type="text" id="formTitle" class="form-input" placeholder="Judul catatan atau aktivitas..." required>
           </div>
 
-          <!-- Section: Isi Catatan (Textarea) -->
+          <!-- Section: Isi Catatan (Textarea + Visual Table Editor) -->
           <div class="form-group" id="formContentGroup">
-            <label for="formContent" class="form-label">Isi Catatan / Deskripsi</label>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 8px;">
+              <label for="formContent" class="form-label" style="margin: 0;">Isi Catatan / Deskripsi</label>
+              <button type="button" id="toggleTableEditorBtn" class="btn btn-secondary btn-sm" style="padding: 3px 10px; font-size: 0.76rem;">📊 Editor Tabel</button>
+            </div>
             <textarea id="formContent" class="form-textarea" rows="3" placeholder="Tulis catatan, teks, atau ringkasan di sini..."></textarea>
+            <div id="tableEditorContainer" class="table-editor-container" style="display: none;">
+              <div class="table-editor-toolbar">
+                <button type="button" id="tableEditorAddRowBtn" class="btn btn-secondary btn-sm">+ Tambah Baris</button>
+                <button type="button" id="tableEditorAddColBtn" class="btn btn-secondary btn-sm">+ Tambah Kolom</button>
+              </div>
+              <div class="table-editor-scroll">
+                <table id="tableEditorGrid" class="table-editor-grid"></table>
+              </div>
+            </div>
           </div>
 
           <!-- Section: Gambar / Screenshot (Disimpan di disk server) -->
@@ -891,6 +938,24 @@
     </div>
   </div>
 
+  <!-- Modal: Card Detail Preview (Wide Modal) -->
+  <div id="cardPreviewModal" class="modal-overlay" style="display: none;">
+    <div class="modal-dialog modal-card-preview">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 0.6rem; min-width: 0;">
+          <span id="cardPreviewColorDot" style="width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; background: #6366f1;"></span>
+          <h3 class="modal-title" id="cardPreviewTitle" style="margin: 0; overflow: hidden; text-overflow: ellipsis;">Detail Catatan</h3>
+        </div>
+        <button type="button" class="modal-close" id="closeCardPreviewModal">✕</button>
+      </div>
+      <div class="modal-body" id="cardPreviewBody" style="max-height: 76vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.9rem;"></div>
+      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
+        <button type="button" class="btn btn-primary" id="cardPreviewEditBtn">✏️ Edit Catatan</button>
+        <button type="button" class="btn btn-secondary" id="closeCardPreviewModalBtn">Tutup</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Export / Import Data & Updates -->
   <div id="dataModal" class="modal-overlay" style="display: none;">
     <div class="modal-dialog">
@@ -961,7 +1026,7 @@
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
             <div>
               <h4 style="margin: 0 0 4px 0;">🔄 Pembaruan Aplikasi</h4>
-              <p style="margin: 0; font-size: 12px; color: var(--text-muted);">Versi aktif: <strong id="currentAppVersion">v2.6.0</strong></p>
+              <p style="margin: 0; font-size: 12px; color: var(--text-muted);">Versi aktif: <strong id="currentAppVersion">v2.7.0</strong></p>
             </div>
             <button id="checkUpdateBtn" class="btn btn-secondary" style="font-size: 12px; padding: 6px 14px; white-space: nowrap;">Periksa Pembaruan</button>
           </div>
@@ -1072,8 +1137,9 @@
                 <label for="newRole" class="form-label" style="font-size: 0.78rem;">Peran (Role)</label>
                 <select id="newRole" class="form-select">
                   <option value="editor" selected>✏️ Editor (Dapat buat &amp; edit kartu)</option>
+                  <option value="lead">🛡️ Lead / QA (Edit + Akses WeDocIt &amp; WeRecordIt)</option>
                   <option value="viewer">👁️ Viewer (Hanya baca / read-only)</option>
-                  <option value="admin">👑 Admin (Akses penuh &amp; kelola pengguna)</option>
+                  <option value="admin">👑 Admin (Akses penuh &amp; kelola UAM)</option>
                 </select>
               </div>
             </div>
@@ -1100,6 +1166,8 @@
                   <th style="padding: 8px 12px;">Username</th>
                   <th style="padding: 8px 12px;">Nama Tampilan</th>
                   <th style="padding: 8px 12px;">Peran</th>
+                  <th style="padding: 8px 12px;">Akses Tab (UAM)</th>
+                  <th style="padding: 8px 12px;">Akses Projek (UAM)</th>
                   <th style="padding: 8px 12px; text-align: center;">Aksi</th>
                 </tr>
               </thead>
@@ -1157,12 +1225,65 @@
               <input type="password" id="profileNewPassword" class="form-input" minlength="6" placeholder="Password baru (minimal 6 karakter)">
             </div>
           </div>
+          <div style="border-top: 1px solid var(--border-subtle); padding-top: 10px; margin-top: 2px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <div>
+                <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">🔌 Integrasi AI (MCP / Skill Antigravity)</div>
+                <div style="font-size: 0.72rem; color: var(--text-muted);">Salin config MCP atau perintah PowerShell untuk pasang skill CLI WeKeepIt di client.</div>
+              </div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button type="button" id="copyStdioMcpBtn" class="btn btn-sm btn-primary" style="white-space: nowrap;">🚀 Copy Setup MCP</button>
+                <button type="button" id="downloadStdioMcpBtn" class="btn btn-sm btn-secondary" style="white-space: nowrap;">⬇️ Download MCP (.ps1)</button>
+                <button type="button" id="copyAntigravitySkillBtn" class="btn btn-sm btn-secondary" style="white-space: nowrap;">⚡ Copy Setup PS</button>
+                <button type="button" id="copyMcpConfigBtn" class="btn btn-sm btn-secondary" style="white-space: nowrap;">📋 Salin Config MCP</button>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 8px;">
           <button type="button" class="btn btn-secondary" id="cancelProfileModalBtn">Batal</button>
           <button type="submit" id="btnSaveProfile" class="btn btn-primary">Simpan Profil</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ABOUT WEKEEPIT -->
+  <div id="aboutModal" class="modal-overlay" style="display: none;">
+    <div class="modal-dialog" style="max-width: 560px;">
+      <div class="modal-header">
+        <div class="modal-title" style="display: flex; align-items: center; gap: 8px;">
+          <span>ℹ️</span>
+          <span>Tentang WeKeepIt</span>
+          <span class="version-tag" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft, rgba(99,102,241,0.16)); color: var(--accent-primary, #818cf8);">v2.7.0</span>
+        </div>
+        <button type="button" class="modal-close" id="closeAboutModalBtn">✕</button>
+      </div>
+      <div class="modal-body" style="display: flex; flex-direction: column; gap: 14px; font-size: 0.84rem; line-height: 1.5;">
+        <div style="color: var(--text-secondary);">
+          <strong>WeKeepIt</strong> adalah aplikasi portable untuk <em>Notice Board</em>, <em>Kanban Flow</em>, <em>My Board</em>, dan <em>Document Vault</em> (PDF, Word, Excel, Markdown) dengan sinkronisasi real-time multi-user serta integrasi AI melalui Model Context Protocol (MCP).
+        </div>
+
+        <div id="aboutRuntimeSummary" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); font-size: 0.78rem;">
+          <div><span style="color: var(--text-muted);">Server:</span> <strong id="aboutServerStatus">-</strong></div>
+          <div><span style="color: var(--text-muted);">Mode Auth:</span> <strong id="aboutAuthStatus">-</strong></div>
+          <div><span style="color: var(--text-muted);">Kartu Aktif / Arsip:</span> <strong id="aboutCardStats">-</strong></div>
+          <div><span style="color: var(--text-muted);">Endpoint MCP:</span> <code id="aboutMcpEndpoint" style="font-size: 0.74rem;">/mcp</code></div>
+        </div>
+
+        <div>
+          <div style="font-weight: 600; margin-bottom: 6px; color: var(--text-primary);">🧱 Tech Stack</div>
+          <div style="display: grid; grid-template-columns: 1fr; gap: 6px; font-size: 0.79rem; color: var(--text-secondary);">
+            <div><strong>Backend &amp; Runtime:</strong> Node.js (native <code>http</code>/<code>https</code>), SSE (<code>/api/events</code>), Auth &amp; RBAC, MCP Streamable HTTP + Stdio Bridge</div>
+            <div><strong>Database &amp; Storage:</strong> SQLite (<code>better-sqlite3</code>) untuk full-text document index &amp; JSON storage untuk board/kartu</div>
+            <div><strong>Frontend:</strong> Vanilla HTML5, CSS3, JavaScript + <code>PDF.js</code>, <code>Mammoth.js</code> (DOCX), <code>SheetJS</code> (XLSX)</div>
+            <div><strong>Desktop &amp; Testing:</strong> C# WinForms Wrapper, Inno Setup, Node.js Test Runner</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: flex-end;">
+        <button type="button" class="btn btn-primary" id="okAboutModalBtn">Tutup</button>
+      </div>
     </div>
   </div>
 

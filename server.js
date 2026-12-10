@@ -10,6 +10,7 @@ const DocumentIndexer = require('./indexer/document-indexer.js');
 const SearchEngine = require('./indexer/search-engine.js');
 const MetadataEngine = require('./metadata-engine.js');
 const { AuthManager, PERMISSIONS, ROLES } = require('./auth.js');
+const { createMcpHandler } = require('./mcp-handler.js');
 
 const PORT = process.env.PORT !== undefined ? Number(process.env.PORT) : 4321;
 
@@ -269,6 +270,228 @@ function remoteHttpRequest(targetUrl, options = {}) {
   });
 }
 
+/**
+ * Build PowerShell skill files and a one-line installer command for Antigravity clients.
+ */
+function buildAntigravitySkillInstall(serverUrl, token) {
+  const escPs = (v) => String(v || '').replace(/'/g, "''");
+  const ps1Content = [
+    'param(',
+    '    [Parameter(Mandatory = $true)]',
+    '    [ValidateSet("search_wekeepit", "list_cards", "get_card", "list_documents", "get_document_text", "create_card", "update_card")]',
+    '    [string]$Tool,',
+    '    [string]$ArgsJson = "{}",',
+    '    [string]$ArgsBase64 = "",',
+    `    [string]$Url = $(if ($env:WEKEEPIT_URL) { $env:WEKEEPIT_URL } else { '${escPs(serverUrl)}' }),`,
+    `    [string]$Token = $(if ($env:WEKEEPIT_TOKEN) { $env:WEKEEPIT_TOKEN } else { '${escPs(token)}' })`,
+    ')',
+    '$ErrorActionPreference = "Stop"',
+    'if ($ArgsBase64) { $ArgsJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($ArgsBase64)) }',
+    '$argsObj = $ArgsJson | ConvertFrom-Json',
+    '$payload = @{ jsonrpc = "2.0"; id = 1; method = "tools/call"; params = @{ name = $Tool; arguments = $argsObj } } | ConvertTo-Json -Depth 15 -Compress',
+    '$headers = @("-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream")',
+    'if ($Token) { $headers += @("-H", "Authorization: Bearer $Token") }',
+    '$raw = $payload | curl.exe -sS --max-time 15 -X POST $Url @headers --data-binary "@-"',
+    'if ($LASTEXITCODE -ne 0) { throw "curl.exe failed with exit code $LASTEXITCODE" }',
+    '$resp = $raw | ConvertFrom-Json',
+    'if ($resp.error) { Write-Error ($resp.error | ConvertTo-Json -Depth 10); exit 1 }',
+    'if ($resp.result -and $resp.result.content) { foreach ($item in $resp.result.content) { if ($item.text) { Write-Output $item.text } } } else { Write-Output $raw }',
+    ''
+  ].join('\r\n');
+
+  const skillMdContent = [
+    '---',
+    'name: wekeepit',
+    'description: Query and manage WeKeepIt Notice Board cards, Kanban tasks, and Vault documents via local HTTP/JSON-RPC CLI wrapper without using mcp_config.json. Activate when the user asks to check, search, read, create, or update anything in WeKeepIt.',
+    '---',
+    '',
+    '# WeKeepIt CLI Skill',
+    '',
+    'Invoke `$env:USERPROFILE\\.gemini\\config\\skills\\wekeepit\\wekeepit.ps1` directly in PowerShell:',
+    '',
+    '```powershell',
+    '$args = @{ query = "ams" } | ConvertTo-Json -Compress',
+    '& "$env:USERPROFILE\\.gemini\\config\\skills\\wekeepit\\wekeepit.ps1" -Tool search_wekeepit -ArgsJson $args',
+    '```',
+    '',
+    'Available tools: `search_wekeepit`, `list_cards`, `get_card`, `list_documents`, `get_document_text`, `create_card`, `update_card`.',
+    ''
+  ].join('\n');
+
+  const ps1B64 = Buffer.from(ps1Content, 'utf8').toString('base64');
+  const skillB64 = Buffer.from(skillMdContent, 'utf8').toString('base64');
+
+  const steps = [
+    '$d = "$env:USERPROFILE\\.gemini\\config\\skills\\wekeepit"',
+    'New-Item -ItemType Directory -Force -Path $d | Out-Null',
+    `[IO.File]::WriteAllBytes("$d\\wekeepit.ps1", [Convert]::FromBase64String('${ps1B64}'))`,
+    `[IO.File]::WriteAllBytes("$d\\SKILL.md", [Convert]::FromBase64String('${skillB64}'))`
+  ];
+
+  let isHttps = false;
+  try {
+    const parsed = new URL(serverUrl);
+    isHttps = parsed.protocol === 'https:';
+    if (isHttps) {
+      const certHost = parsed.hostname;
+      const certPort = Number(parsed.port || 443);
+      steps.push(
+        `try { $t = New-Object Net.Sockets.TcpClient('${escPs(certHost)}', ${certPort}); $s = New-Object Net.Security.SslStream($t.GetStream(), $false, { $true }); $s.AuthenticateAsClient('${escPs(certHost)}'); $c = New-Object Security.Cryptography.X509Certificates.X509Certificate2($s.RemoteCertificate); $s.Close(); $t.Close(); $installed = Get-ChildItem Cert:\\CurrentUser\\Root, Cert:\\LocalMachine\\Root | Where-Object { $_.Thumbprint -eq $c.Thumbprint }; if (-not $installed) { [IO.File]::WriteAllBytes("$d\\wekeepit.cer", $c.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert)); Import-Certificate -FilePath "$d\\wekeepit.cer" -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null } } catch { Write-Warning "Cert import skipped: $_" }`
+      );
+    }
+  } catch {
+    // Ignore malformed URL; file install still succeeds
+  }
+
+  steps.push('Write-Host "WeKeepIt Antigravity Skill terpasang di $d" -ForegroundColor Green');
+
+  const scriptUrl = serverUrl.replace(/\/mcp$/, '/api/auth/antigravity-skill-script');
+  const authHeader = token ? ` -H 'Authorization: Bearer ${escPs(token)}'` : '';
+  const installCommand = `$s = curl.exe -fsSk --max-time 15 '${escPs(scriptUrl)}'${authHeader} | Out-String; if ($LASTEXITCODE -eq 0 -and $s) { iex $s }`;
+
+  return {
+    serverUrl,
+    installCommand,
+    installScript: steps.join('\r\n')
+  };
+}
+
+function buildStdioMcpInstall(serverUrl, token) {
+  const escPs = (v) => String(v || '').replace(/'/g, "''");
+  const bridgeSource = `#!/usr/bin/env node
+'use strict';
+const http = require('http');
+const https = require('https');
+const readline = require('readline');
+
+const TARGET_URL = process.env.WEKEEPIT_URL || ${JSON.stringify(serverUrl)};
+const BEARER_TOKEN = process.env.WEKEEPIT_TOKEN || ${JSON.stringify(token || '')};
+const ALLOW_INSECURE_TLS = process.env.WEKEEPIT_INSECURE_TLS !== '0';
+let sessionId = null;
+
+function sendResponse(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+function sendError(id, code, message) { sendResponse({ jsonrpc: '2.0', id, error: { code, message } }); }
+
+function postJsonRpc(msg) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(TARGET_URL);
+    const isHttps = parsed.protocol === 'https:';
+    const lib = isHttps ? https : http;
+    const body = JSON.stringify(msg);
+    const headers = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/event-stream',
+      'Content-Length': Buffer.byteLength(body)
+    };
+    if (BEARER_TOKEN) headers['Authorization'] = 'Bearer ' + BEARER_TOKEN;
+    if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+
+    const req = lib.request({
+      method: 'POST',
+      hostname: parsed.hostname,
+      port: parsed.port || (isHttps ? 443 : 80),
+      path: parsed.pathname + parsed.search,
+      headers,
+      timeout: 15000,
+      ...(isHttps && ALLOW_INSECURE_TLS ? { rejectUnauthorized: false } : {})
+    }, (res) => {
+      const sid = res.headers['mcp-session-id'];
+      if (sid) sessionId = Array.isArray(sid) ? sid[0] : sid;
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, raw: Buffer.concat(chunks).toString('utf8').trim() }));
+    });
+    req.on('timeout', () => req.destroy(new Error('WeKeepIt MCP request timed out')));
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+function extractPayloads(raw) {
+  if (!raw) return [];
+  if (raw.startsWith('{') || raw.startsWith('[')) {
+    try { const p = JSON.parse(raw); return Array.isArray(p) ? p : [p]; } catch {}
+  }
+  const out = [];
+  for (const line of raw.split(/\\r?\\n/)) {
+    const t = line.trim();
+    if (t.startsWith('data:')) {
+      const jp = t.slice(5).trim();
+      if (jp && jp !== '[DONE]') { try { out.push(JSON.parse(jp)); } catch {} }
+    }
+  }
+  return out;
+}
+
+const FALLBACK_TOOLS = [
+  { name: 'search_wekeepit', description: 'Search Notice Board cards, Kanban tasks, and Vault documents in WeKeepIt.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope: { type: 'string' }, mode: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] } },
+  { name: 'list_cards', description: 'List active Notice Board notes and Kanban tasks in WeKeepIt.', inputSchema: { type: 'object', properties: { board: { type: 'string' }, tag: { type: 'string' }, status: { type: 'string' }, priority: { type: 'string' }, pinnedOnly: { type: 'boolean' }, limit: { type: 'number' } } } },
+  { name: 'get_card', description: 'Get full details of a WeKeepIt card by ID.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+  { name: 'list_documents', description: 'List indexed Vault documents in WeKeepIt.', inputSchema: { type: 'object', properties: { extension: { type: 'string' }, limit: { type: 'number' } } } },
+  { name: 'get_document_text', description: 'Read extracted text from an indexed Vault document in WeKeepIt.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, path: { type: 'string' }, maxChars: { type: 'number' } } } },
+  { name: 'create_card', description: 'Create a Notice Board note or Kanban task in WeKeepIt.', inputSchema: { type: 'object', properties: { title: { type: 'string' }, board: { type: 'string' }, content: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, priority: { type: 'string' }, status: { type: 'string' }, pinned: { type: 'boolean' } }, required: ['title'] } },
+  { name: 'update_card', description: 'Update an existing WeKeepIt card by ID.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, priority: { type: 'string' }, status: { type: 'string' }, pinned: { type: 'boolean' } }, required: ['id'] } }
+];
+
+async function handleMessage(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  const { id, method, params } = msg;
+  const isNotif = id === undefined || id === null;
+  try {
+    const res = await postJsonRpc(msg);
+    if (isNotif) return;
+    const payloads = extractPayloads(res.raw);
+    if (payloads.length > 0) { payloads.forEach(sendResponse); return; }
+    if (res.status >= 400) return sendError(id, -32000, 'WeKeepIt HTTP ' + res.status);
+    return sendError(id, -32603, 'Empty response from WeKeepIt');
+  } catch (err) {
+    if (isNotif) return;
+    if (method === 'initialize') return sendResponse({ jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'wekeepit', version: '1.0.0' } } });
+    if (method === 'ping') return sendResponse({ jsonrpc: '2.0', id, result: {} });
+    if (method === 'tools/list') return sendResponse({ jsonrpc: '2.0', id, result: { tools: FALLBACK_TOOLS } });
+    if (method === 'tools/call') return sendResponse({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'WeKeepIt unreachable at ' + TARGET_URL + ': ' + err.message }], isError: true } });
+    return sendError(id, -32000, err.message);
+  }
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const t = line.trim();
+  if (!t) return;
+  try { Promise.resolve(handleMessage(JSON.parse(t))).catch(e => console.error('[wekeepit-mcp]', e)); } catch (e) { console.error('[wekeepit-mcp]', e.message); }
+});
+`;
+
+  const bridgeB64 = Buffer.from(bridgeSource, 'utf8').toString('base64');
+  const steps = [
+    '$ErrorActionPreference = "Stop"',
+    '$d = "$env:USERPROFILE\\.gemini\\wekeepit-mcp"',
+    '$cfgDir = "$env:USERPROFILE\\.gemini\\config"',
+    '$cfgPath = "$cfgDir\\mcp_config.json"',
+    'New-Item -ItemType Directory -Force -Path $d, $cfgDir | Out-Null',
+    `[IO.File]::WriteAllBytes("$d\\mcp-server.js", [Convert]::FromBase64String('${bridgeB64}'))`,
+    '$scriptPath = ("$d\\mcp-server.js") -replace "\\\\", "/"',
+    '$cfg = @{ mcpServers = @{} }',
+    'if (Test-Path $cfgPath) { $raw = Get-Content $cfgPath -Raw; if ($raw -and $raw.Trim()) { try { $parsed = $raw | ConvertFrom-Json; if ($parsed.mcpServers) { $ht = @{}; $parsed.mcpServers.PSObject.Properties | ForEach-Object { $ht[$_.Name] = $_.Value }; $cfg.mcpServers = $ht } } catch {} } }',
+    `$envMap = @{ WEKEEPIT_URL = '${escPs(serverUrl)}' }`,
+    ...(token ? [`$envMap.WEKEEPIT_TOKEN = '${escPs(token)}'`] : []),
+    '$cfg.mcpServers["wekeepit"] = @{ command = "node"; args = @($scriptPath); env = $envMap }',
+    '[IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))',
+    'Write-Host "WeKeepIt Stdio MCP terpasang di $cfgPath" -ForegroundColor Green'
+  ];
+
+  const scriptUrl = serverUrl.replace(/\/mcp$/, '/api/auth/mcp-stdio-script');
+  const authHeader = token ? ` -H 'Authorization: Bearer ${escPs(token)}'` : '';
+  const installCommand = `$s = curl.exe -fsSk --max-time 15 '${escPs(scriptUrl)}'${authHeader} | Out-String; if ($LASTEXITCODE -eq 0 -and $s) { iex $s }`;
+
+  return {
+    serverUrl,
+    installCommand,
+    installScript: steps.join('\r\n')
+  };
+}
+
 function createServerApp(options = {}) {
   const isTest = process.env.NODE_ENV === 'test' ||
     process.env.TEST_MODE === '1' ||
@@ -300,7 +523,9 @@ function createServerApp(options = {}) {
   const baseDir = options.baseDir || __dirname;
   const defaultVaultDir = options.vaultDir
     || process.env.VAULT_STORAGE_DIR
-    || (process.platform === 'win32' && fs.existsSync('D:\\') ? 'D:\\WeKeepIt-Vault' : path.join(baseDir, 'vault-storage'));
+    || (options.dataFile
+      ? path.join(path.dirname(path.resolve(dataFile)), 'vault-storage')
+      : (process.platform === 'win32' && fs.existsSync('D:\\') ? 'D:\\WeKeepIt-Vault' : path.join(baseDir, 'vault-storage')));
   const vaultImagesDir = path.join(defaultVaultDir, '_images');
   const myBoardsDir = options.myBoardsDir
     || process.env.MY_BOARDS_DIR
@@ -401,6 +626,21 @@ function createServerApp(options = {}) {
       }
     }
   }
+
+  const mcpHandler = createMcpHandler({
+    readCards: () => readJsonFile(dataFile, []),
+    writeCards: (cards) => {
+      writeJsonFile(dataFile, cards);
+      cleanupOrphanVaultImages();
+    },
+    readSchema: () => readJsonFile(schemaFile, { fields: [], tagPalette: {} }),
+    metaEngine,
+    searchEngine,
+    db,
+    authManager,
+    PERMISSIONS,
+    broadcastEvent
+  });
 
   function broadcastToUser(username, eventName, payload = {}) {
     if (sseClients.size === 0 || !username) return;
@@ -508,7 +748,13 @@ function createServerApp(options = {}) {
         sendJson(res, 200, {
           authenticated: true,
           authEnabled: false,
-          user: { username: 'local-owner', role: ROLES.ADMIN, displayName: 'Local Owner' }
+          user: {
+            username: 'local-owner',
+            role: ROLES.ADMIN,
+            displayName: 'Local Owner',
+            allowedTabs: authManager.resolveAllowedTabs({ role: ROLES.ADMIN }),
+            projects: ['*']
+          }
         });
         return;
       }
@@ -521,7 +767,9 @@ function createServerApp(options = {}) {
             username: authUser.username,
             role: authUser.role,
             displayName: authUser.displayName,
-            statusText: authUser.statusText || ''
+            statusText: authUser.statusText || '',
+            allowedTabs: authUser.allowedTabs || authManager.resolveAllowedTabs(authUser),
+            projects: authUser.projects || authManager.resolveProjects(authUser)
           }
         });
       } else {
@@ -532,6 +780,78 @@ function createServerApp(options = {}) {
         });
       }
       return;
+    }
+
+    if (pathname === '/api/auth/mcp-config') {
+      if (req.method === 'GET') {
+        if (authManager.isAuthEnabled() && !authUser) {
+          sendJson(res, 401, { error: '401 Unauthorized' });
+          return;
+        }
+        const token = authManager.isAuthEnabled() ? authManager.extractToken(req) : null;
+        const proto = (req.socket && req.socket.encrypted) ? 'https' : 'http';
+        const hostHeader = req.headers.host || `127.0.0.1:${PORT}`;
+        const serverUrl = `${proto}://${hostHeader}/mcp`;
+        const mcpEntry = token
+          ? { serverUrl, headers: { Authorization: `Bearer ${token}` } }
+          : { serverUrl };
+        sendJson(res, 200, {
+          mcpServers: {
+            wekeepit: mcpEntry
+          }
+        });
+        return;
+      }
+    }
+
+    if (pathname === '/api/auth/antigravity-skill-install' || pathname === '/api/auth/antigravity-skill-script') {
+      if (req.method === 'GET') {
+        if (authManager.isAuthEnabled() && !authUser) {
+          sendJson(res, 401, { error: '401 Unauthorized' });
+          return;
+        }
+        const token = authManager.isAuthEnabled() ? (authManager.extractToken(req) || '') : '';
+        const proto = (req.socket && req.socket.encrypted) ? 'https' : 'http';
+        const hostHeader = req.headers.host || `127.0.0.1:${PORT}`;
+        const serverUrl = `${proto}://${hostHeader}/mcp`;
+        const bundle = buildAntigravitySkillInstall(serverUrl, token);
+        if (pathname === '/api/auth/antigravity-skill-script') {
+          res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(bundle.installScript);
+          return;
+        }
+        sendJson(res, 200, { serverUrl: bundle.serverUrl, installCommand: bundle.installCommand });
+        return;
+      }
+    }
+
+    if (pathname === '/api/auth/mcp-stdio-install' || pathname === '/api/auth/mcp-stdio-script' || pathname === '/api/auth/mcp-stdio-download') {
+      if (req.method === 'GET') {
+        if (authManager.isAuthEnabled() && !authUser) {
+          sendJson(res, 401, { error: '401 Unauthorized' });
+          return;
+        }
+        const token = authManager.isAuthEnabled() ? (authManager.extractToken(req) || '') : '';
+        const proto = (req.socket && req.socket.encrypted) ? 'https' : 'http';
+        const hostHeader = req.headers.host || `127.0.0.1:${PORT}`;
+        const serverUrl = `${proto}://${hostHeader}/mcp`;
+        const bundle = buildStdioMcpInstall(serverUrl, token);
+        if (pathname === '/api/auth/mcp-stdio-download') {
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': 'attachment; filename="install-wekeepit-mcp.ps1"'
+          });
+          res.end(bundle.installScript);
+          return;
+        }
+        if (pathname === '/api/auth/mcp-stdio-script') {
+          res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(bundle.installScript);
+          return;
+        }
+        sendJson(res, 200, { serverUrl: bundle.serverUrl, installCommand: bundle.installCommand });
+        return;
+      }
     }
 
     if (pathname === '/api/auth/login') {
@@ -709,6 +1029,64 @@ function createServerApp(options = {}) {
       }
     }
 
+    // MCP Streamable HTTP Endpoint (/mcp)
+    if (pathname === '/mcp') {
+      if (authManager.isAuthEnabled() && !authUser) {
+        sendJson(res, 401, {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32001, message: '401 Unauthorized: Token Bearer WeKeepIt diperlukan.' }
+        });
+        return;
+      }
+      if (req.method === 'GET') {
+        sendJson(res, 200, {
+          name: 'wekeepit',
+          version: '2.7.0',
+          protocol: 'mcp-streamable-http',
+          tools: mcpHandler.TOOLS.map(t => t.name),
+          user: authUser ? authUser.username : 'local-owner'
+        });
+        return;
+      }
+      if (req.method === 'POST') {
+        try {
+          const payload = await parseBody(req);
+          if (Array.isArray(payload)) {
+            const responses = [];
+            for (const msg of payload) {
+              const r = await mcpHandler.handleRpcMessage(msg, authUser);
+              if (r !== null) responses.push(r);
+            }
+            if (responses.length === 0) {
+              res.writeHead(202);
+              res.end();
+              return;
+            }
+            sendJson(res, 200, responses);
+            return;
+          }
+          const response = await mcpHandler.handleRpcMessage(payload, authUser);
+          if (response === null) {
+            res.writeHead(202);
+            res.end();
+            return;
+          }
+          sendJson(res, 200, response);
+          return;
+        } catch (err) {
+          sendJson(res, err.statusCode || 400, {
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32700, message: err.message || 'Parse error' }
+          });
+          return;
+        }
+      }
+      sendJson(res, 405, { error: 'Method Not Allowed' });
+      return;
+    }
+
     // Gate all other /api/* endpoints when authentication is enabled:
     if (pathname.startsWith('/api/') && pathname !== '/api/ping') {
       if (authManager.isAuthEnabled() && !authUser) {
@@ -758,7 +1136,10 @@ function createServerApp(options = {}) {
     if (pathname === '/api/cards') {
       if (req.method === 'GET') {
         const cards = readJsonFile(dataFile, []);
-        sendJson(res, 200, cards);
+        const visible = (authManager.isAuthEnabled() && authUser)
+          ? cards.filter(c => authManager.canAccessProject(authUser, c.project))
+          : cards;
+        sendJson(res, 200, visible);
         return;
       }
 
@@ -770,13 +1151,18 @@ function createServerApp(options = {}) {
         try {
           const cards = await parseBody(req);
           if (Array.isArray(cards)) {
-            writeJsonFile(dataFile, cards);
+            const existingCards = readJsonFile(dataFile, []);
+            const hiddenOtherProjectCards = (authManager.isAuthEnabled() && authUser)
+              ? existingCards.filter(ec => !authManager.canAccessProject(authUser, ec.project))
+              : [];
+            const merged = [...cards, ...hiddenOtherProjectCards];
+            writeJsonFile(dataFile, merged);
             cleanupOrphanVaultImages();
             broadcastEvent('cards_updated', {
-              count: cards.length,
+              count: merged.length,
               by: authUser ? authUser.username : 'local'
             });
-            sendJson(res, 200, { success: true, count: cards.length });
+            sendJson(res, 200, { success: true, count: merged.length });
             return;
           }
           throw new Error('Cards payload must be an array');
@@ -1141,6 +1527,31 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
         const folderId = reqUrl.searchParams.get('folderId');
         const docs = folderId ? db.getDocumentsByFolder(folderId) : db.getAllDocuments();
         sendJson(res, 200, docs);
+        return;
+      }
+    }
+
+    if (pathname === '/api/documents/text') {
+      if (req.method === 'GET') {
+        const docId = reqUrl.searchParams.get('id');
+        const filePathParam = reqUrl.searchParams.get('path');
+        let doc = null;
+        if (docId) {
+          doc = db.getAllDocuments().find(d => String(d.id) === String(docId));
+        } else if (filePathParam) {
+          doc = db.getDocumentByPath(path.resolve(filePathParam)) || db.getDocumentByPath(filePathParam);
+        }
+        if (!doc) {
+          sendJson(res, 404, { error: 'Dokumen tidak ditemukan dalam indeks.' });
+          return;
+        }
+        const chunks = db.getDocumentChunks(doc.id) || [];
+        const text = chunks.map(c => c.content || '').filter(Boolean).join('\n');
+        sendJson(res, 200, {
+          id: doc.id,
+          filename: doc.filename,
+          text
+        });
         return;
       }
     }
@@ -1524,15 +1935,28 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
       }
     }
 
-    // Vault Document Download (remote-safe download by indexed document id)
+    // Vault Document Download / Client Open (remote-safe by indexed document id or path)
     if (pathname === '/api/vault/download') {
       if (req.method === 'GET') {
         const docId = reqUrl.searchParams.get('id');
-        if (!docId) {
-          sendJson(res, 400, { error: 'Parameter id dokumen diperlukan.' });
+        const filePathParam = reqUrl.searchParams.get('path');
+        const inlineMode = reqUrl.searchParams.get('inline') === '1' || reqUrl.searchParams.get('inline') === 'true';
+        if (!docId && !filePathParam) {
+          sendJson(res, 400, { error: 'Parameter id atau path dokumen diperlukan.' });
           return;
         }
-        const doc = db.getAllDocuments().find(d => String(d.id) === String(docId));
+        let doc = null;
+        if (docId) {
+          doc = db.getAllDocuments().find(d => String(d.id) === String(docId));
+        } else if (filePathParam) {
+          const resolvedParam = path.resolve(filePathParam);
+          doc = db.getDocumentByPath(resolvedParam) || db.getDocumentByPath(filePathParam);
+          if (!doc && fs.existsSync(resolvedParam)) {
+            try {
+              doc = db.getDocumentByPath(fs.realpathSync(resolvedParam));
+            } catch (e) {}
+          }
+        }
         if (!doc || !doc.path || !fs.existsSync(doc.path)) {
           sendJson(res, 404, { error: 'Dokumen tidak ditemukan pada penyimpanan server.' });
           return;
@@ -1563,9 +1987,19 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
 
           const downloadName = path.basename(canonicalTarget).replace(/["\r\n]/g, '_');
           const content = fs.readFileSync(canonicalTarget);
+          const docMimeTypes = {
+            '.pdf': 'application/pdf',
+            '.md': 'text/plain; charset=utf-8',
+            '.txt': 'text/plain; charset=utf-8',
+            '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          };
+          const canInline = inlineMode && (ext === '.pdf' || ext === '.md' || ext === '.txt');
+          const contentType = inlineMode ? (docMimeTypes[ext] || 'application/octet-stream') : 'application/octet-stream';
+          const disposition = canInline ? 'inline' : 'attachment';
           res.writeHead(200, {
-            'Content-Type': 'application/octet-stream',
-            'Content-Disposition': `attachment; filename="${downloadName}"`,
+            'Content-Type': contentType,
+            'Content-Disposition': `${disposition}; filename="${downloadName}"`,
             'Content-Length': content.length
           });
           res.end(content);

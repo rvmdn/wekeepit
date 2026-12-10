@@ -7,8 +7,19 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 const ROLES = {
   ADMIN: 'admin',
+  LEAD: 'lead',
   EDITOR: 'editor',
   VIEWER: 'viewer'
+};
+
+const TAB_KEYS = ['board', 'myboard', 'kanban', 'documents', 'search', 'wedocit', 'werecordit'];
+const DEFAULT_PROJECTS = ['General', 'AMS', 'WATCH', 'RMIS', 'CIMS', 'WIC'];
+
+const ROLE_TABS = {
+  [ROLES.ADMIN]: [...TAB_KEYS],
+  [ROLES.LEAD]: [...TAB_KEYS],
+  [ROLES.EDITOR]: ['board', 'myboard', 'kanban', 'documents', 'search'],
+  [ROLES.VIEWER]: ['board', 'kanban', 'documents', 'search']
 };
 
 const PERMISSIONS = {
@@ -18,6 +29,7 @@ const PERMISSIONS = {
   MANAGE_FOLDERS: 'manage_folders',
   MANAGE_INDEXER: 'manage_indexer',
   OPEN_FILES: 'open_files',
+  ACCESS_STUDIO_TABS: 'access_studio_tabs',
   MANAGE_USERS: 'manage_users'
 };
 
@@ -29,7 +41,14 @@ const ROLE_PERMISSIONS = {
     PERMISSIONS.MANAGE_FOLDERS,
     PERMISSIONS.MANAGE_INDEXER,
     PERMISSIONS.OPEN_FILES,
+    PERMISSIONS.ACCESS_STUDIO_TABS,
     PERMISSIONS.MANAGE_USERS
+  ],
+  [ROLES.LEAD]: [
+    PERMISSIONS.READ,
+    PERMISSIONS.WRITE_CARDS,
+    PERMISSIONS.OPEN_FILES,
+    PERMISSIONS.ACCESS_STUDIO_TABS
   ],
   [ROLES.EDITOR]: [
     PERMISSIONS.READ,
@@ -203,12 +222,56 @@ class AuthManager {
     }
   }
 
+  normalizeAllowedTabs(tabs) {
+    if (!Array.isArray(tabs)) return null;
+    const cleaned = [...new Set(tabs.map(t => String(t).trim()).filter(t => TAB_KEYS.includes(t)))];
+    return cleaned;
+  }
+
+  resolveAllowedTabs(user) {
+    if (!user) return [...(ROLE_TABS[ROLES.VIEWER] || [])];
+    if (Array.isArray(user.allowedTabs)) {
+      return this.normalizeAllowedTabs(user.allowedTabs);
+    }
+    return [...(ROLE_TABS[user.role] || ROLE_TABS[ROLES.VIEWER] || [])];
+  }
+
+  normalizeProjects(projects) {
+    if (projects === null) return null;
+    if (!Array.isArray(projects)) return null;
+    const cleaned = [...new Set(projects.map(p => String(p || '').trim()).filter(Boolean))];
+    if (cleaned.includes('*')) return ['*'];
+    return cleaned.length > 0 ? cleaned : ['General'];
+  }
+
+  resolveProjects(user) {
+    if (!user || user.role === ROLES.ADMIN) return ['*'];
+    if (Array.isArray(user.projects) && user.projects.length > 0) {
+      return this.normalizeProjects(user.projects);
+    }
+    // Safe default for existing users without explicit project restrictions
+    return ['*'];
+  }
+
+  canAccessProject(user, cardProject) {
+    if (!this.authEnabled || !user || user.role === ROLES.ADMIN) return true;
+    const allowed = this.resolveProjects(user);
+    if (allowed.includes('*')) return true;
+    const target = String(cardProject || '').trim();
+    if (!target || target.toLowerCase() === 'general') return true;
+    return allowed.some(p => p.toLowerCase() === target.toLowerCase());
+  }
+
   listUsers() {
     return this.loadUsers().map(u => ({
       username: u.username,
       role: u.role,
       displayName: u.displayName || u.username,
       statusText: u.statusText || '',
+      allowedTabs: this.resolveAllowedTabs(u),
+      hasCustomTabs: Array.isArray(u.allowedTabs),
+      projects: this.resolveProjects(u),
+      hasCustomProjects: Array.isArray(u.projects) && !u.projects.includes('*'),
       createdAt: u.createdAt
     }));
   }
@@ -220,7 +283,7 @@ class AuthManager {
     return users.find(u => u.username.toLowerCase() === clean) || null;
   }
 
-  createUser({ username, password, role = ROLES.VIEWER, displayName }) {
+  createUser({ username, password, role = ROLES.VIEWER, displayName, allowedTabs, projects }) {
     if (!username || typeof username !== 'string' || username.trim().length < 3) {
       throw new Error('Username minimal 3 karakter alfanumerik.');
     }
@@ -231,7 +294,7 @@ class AuthManager {
     if (!password || typeof password !== 'string' || password.length < 6) {
       throw new Error('Password minimal 6 karakter.');
     }
-    const validRoles = [ROLES.ADMIN, ROLES.EDITOR, ROLES.VIEWER];
+    const validRoles = [ROLES.ADMIN, ROLES.LEAD, ROLES.EDITOR, ROLES.VIEWER];
     if (!validRoles.includes(role)) {
       throw new Error(`Role tidak valid. Pilihan: ${validRoles.join(', ')}`);
     }
@@ -241,11 +304,15 @@ class AuthManager {
       throw new Error(`Pengguna dengan username '${cleanUser}' sudah terdaftar.`);
     }
 
+    const normalizedTabs = this.normalizeAllowedTabs(allowedTabs);
+    const normalizedProjects = this.normalizeProjects(projects);
     const newUser = {
       username: cleanUser,
       passwordHash: this.hashPassword(password),
       role,
       displayName: displayName ? String(displayName).trim() : cleanUser,
+      ...(normalizedTabs ? { allowedTabs: normalizedTabs } : {}),
+      ...(normalizedProjects ? { projects: normalizedProjects } : {}),
       createdAt: new Date().toISOString()
     };
 
@@ -255,6 +322,10 @@ class AuthManager {
       username: newUser.username,
       role: newUser.role,
       displayName: newUser.displayName,
+      allowedTabs: this.resolveAllowedTabs(newUser),
+      hasCustomTabs: Array.isArray(newUser.allowedTabs),
+      projects: this.resolveProjects(newUser),
+      hasCustomProjects: Array.isArray(newUser.projects) && !newUser.projects.includes('*'),
       createdAt: newUser.createdAt
     };
   }
@@ -276,7 +347,7 @@ class AuthManager {
     }
 
     if (updates.role) {
-      const validRoles = [ROLES.ADMIN, ROLES.EDITOR, ROLES.VIEWER];
+      const validRoles = [ROLES.ADMIN, ROLES.LEAD, ROLES.EDITOR, ROLES.VIEWER];
       if (!validRoles.includes(updates.role)) {
         throw new Error(`Role tidak valid. Pilihan: ${validRoles.join(', ')}`);
       }
@@ -289,6 +360,24 @@ class AuthManager {
       user.role = updates.role;
     }
 
+    if (updates.allowedTabs !== undefined) {
+      if (updates.allowedTabs === null) {
+        delete user.allowedTabs;
+      } else {
+        const normalizedTabs = this.normalizeAllowedTabs(updates.allowedTabs);
+        if (normalizedTabs) user.allowedTabs = normalizedTabs;
+      }
+    }
+
+    if (updates.projects !== undefined) {
+      if (updates.projects === null) {
+        delete user.projects;
+      } else {
+        const normalizedProjects = this.normalizeProjects(updates.projects);
+        if (normalizedProjects) user.projects = normalizedProjects;
+      }
+    }
+
     if (updates.displayName !== undefined) {
       user.displayName = String(updates.displayName).trim() || user.username;
     }
@@ -296,6 +385,8 @@ class AuthManager {
     this.saveUsers(users);
 
     // Sync active sessions (or revoke if password was reset by Admin)
+    const resolvedTabs = this.resolveAllowedTabs(user);
+    const resolvedProjects = this.resolveProjects(user);
     for (const [token, session] of this.sessions.entries()) {
       if (session.username.toLowerCase() === cleanUser) {
         if (updates.password) {
@@ -303,6 +394,8 @@ class AuthManager {
         } else {
           session.role = user.role;
           session.displayName = user.displayName;
+          session.allowedTabs = resolvedTabs;
+          session.projects = resolvedProjects;
         }
       }
     }
@@ -313,6 +406,10 @@ class AuthManager {
       role: user.role,
       displayName: user.displayName,
       statusText: user.statusText || '',
+      allowedTabs: resolvedTabs,
+      hasCustomTabs: Array.isArray(user.allowedTabs),
+      projects: resolvedProjects,
+      hasCustomProjects: Array.isArray(user.projects) && !user.projects.includes('*'),
       createdAt: user.createdAt
     };
   }
@@ -403,12 +500,16 @@ class AuthManager {
     }
 
     const token = crypto.randomBytes(32).toString('hex');
+    const allowedTabs = this.resolveAllowedTabs(user);
+    const projects = this.resolveProjects(user);
     const session = {
       token,
       username: user.username,
       role: user.role,
       displayName: user.displayName || user.username,
       statusText: user.statusText || '',
+      allowedTabs,
+      projects,
       expiresAt: Date.now() + SESSION_TTL_MS
     };
 
@@ -422,7 +523,9 @@ class AuthManager {
         username: user.username,
         role: user.role,
         displayName: user.displayName || user.username,
-        statusText: user.statusText || ''
+        statusText: user.statusText || '',
+        allowedTabs,
+        projects
       }
     };
   }
@@ -466,6 +569,8 @@ class AuthManager {
         username: 'local-owner',
         role: ROLES.ADMIN,
         displayName: 'Local Owner',
+        allowedTabs: [...TAB_KEYS],
+        projects: ['*'],
         authEnabled: false
       };
     }
@@ -481,10 +586,20 @@ class AuthManager {
       return null;
     }
 
+    const userRecord = this.getUser(session.username);
+    const allowedTabs = Array.isArray(session.allowedTabs)
+      ? session.allowedTabs
+      : this.resolveAllowedTabs(userRecord || { role: session.role });
+    const projects = Array.isArray(session.projects)
+      ? session.projects
+      : this.resolveProjects(userRecord || { role: session.role });
+
     return {
       username: session.username,
       role: session.role,
       displayName: session.displayName,
+      allowedTabs,
+      projects,
       authEnabled: true
     };
   }
@@ -504,6 +619,9 @@ class AuthManager {
 module.exports = {
   AuthManager,
   ROLES,
+  TAB_KEYS,
+  ROLE_TABS,
+  DEFAULT_PROJECTS,
   PERMISSIONS,
   ROLE_PERMISSIONS
 };

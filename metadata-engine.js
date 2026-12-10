@@ -59,16 +59,21 @@ class MetadataEngine {
 
     const raw = queryString.trim();
 
-    // Check if user is using '+' syntax (e.g. link+role or link + role)
+    // Check if user is using '+' syntax (e.g. link+role or #link+#role)
     if (raw.includes('+')) {
       const parts = raw.split('+').map(p => p.trim()).filter(Boolean);
       const requiredTags = [];
+      const strictTags = [];
       const textTerms = [];
 
       for (const part of parts) {
+        const isExplicitTag = part.startsWith('#') || /^tag:/i.test(part);
         let clean = part.replace(/^tag:/i, '').replace(/^#/, '').toLowerCase().trim();
         if (clean) {
           requiredTags.push(clean);
+          if (isExplicitTag) {
+            strictTags.push(clean);
+          }
         }
       }
 
@@ -76,6 +81,7 @@ class MetadataEngine {
         isEmpty: false,
         mode: 'AND_TAGS',
         requiredTags,
+        strictTags,
         textTerms
       };
     }
@@ -84,16 +90,22 @@ class MetadataEngine {
     if (raw.includes(',')) {
       const parts = raw.split(',').map(p => p.trim()).filter(Boolean);
       const orTags = [];
+      const strictOrTags = [];
       for (const part of parts) {
+        const isExplicitTag = part.startsWith('#') || /^tag:/i.test(part);
         let clean = part.replace(/^tag:/i, '').replace(/^#/, '').toLowerCase().trim();
         if (clean) {
           orTags.push(clean);
+          if (isExplicitTag) {
+            strictOrTags.push(clean);
+          }
         }
       }
       return {
         isEmpty: false,
         mode: 'OR_TAGS',
         orTags,
+        strictOrTags,
         textTerms: []
       };
     }
@@ -158,10 +170,13 @@ class MetadataEngine {
 
     const fullCorpus = `${cardTitle} ${cardContent} ${metadataCorpus} ${checklistCorpus} ${attachmentsCorpus} ${cardTags.join(' ')}`;
 
-    // Mode: AND_TAGS (e.g. link+role)
+    // Mode: AND_TAGS (e.g. link+role or #link+#role)
     if (parsedQuery.mode === 'AND_TAGS') {
-      // Must contain all required tags OR terms
+      const strictSet = new Set(parsedQuery.strictTags || []);
       return parsedQuery.requiredTags.every(req => {
+        if (strictSet.has(req)) {
+          return cardTags.some(t => t === req);
+        }
         // First check exact or partial tag match
         const matchesTag = cardTags.some(t => t.includes(req) || req.includes(t));
         if (matchesTag) return true;
@@ -170,18 +185,22 @@ class MetadataEngine {
       });
     }
 
-    // Mode: OR_TAGS (e.g. link, role)
+    // Mode: OR_TAGS (e.g. link, role or #link, #role)
     if (parsedQuery.mode === 'OR_TAGS') {
+      const strictSet = new Set(parsedQuery.strictOrTags || []);
       return parsedQuery.orTags.some(req => {
+        if (strictSet.has(req)) {
+          return cardTags.some(t => t === req);
+        }
         const matchesTag = cardTags.some(t => t.includes(req) || req.includes(t));
         return matchesTag || fullCorpus.includes(req);
       });
     }
 
     // Mode: MIXED
-    // 1. Check all required tags
+    // 1. Check all required tags (explicit #tag or tag:name -> exact tag match only)
     const tagsMatch = parsedQuery.requiredTags.every(req => {
-      return cardTags.some(t => t.includes(req));
+      return cardTags.some(t => t === req);
     });
     if (!tagsMatch) return false;
 

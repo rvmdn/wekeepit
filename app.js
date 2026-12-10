@@ -388,13 +388,91 @@
     return true;
   }
 
+  const UAM_TAB_META = [
+    { key: 'board', label: 'Notice' },
+    { key: 'myboard', label: 'MyBoard' },
+    { key: 'kanban', label: 'Kanban' },
+    { key: 'documents', label: 'Dokumen' },
+    { key: 'search', label: 'Cari' },
+    { key: 'wedocit', label: 'WeDocIt' },
+    { key: 'werecordit', label: 'WeRecordIt' }
+  ];
+
+  const UAM_ROLE_DEFAULT_TABS = {
+    admin: UAM_TAB_META.map(t => t.key),
+    lead: UAM_TAB_META.map(t => t.key),
+    editor: ['board', 'myboard', 'kanban', 'documents', 'search'],
+    viewer: ['board', 'kanban', 'documents', 'search']
+  };
+
+  function getRoleDisplayLabel(role) {
+    if (role === 'admin') return 'Admin';
+    if (role === 'lead') return 'Lead / QA';
+    if (role === 'editor') return 'Editor';
+    return 'Viewer';
+  }
+
+  const DEFAULT_PROJECTS = ['General', 'AMS', 'WATCH', 'RMIS', 'CIMS', 'WIC'];
+  let activeProjectFilter = 'all';
+
+  function getAllowedProjectsForUser(user) {
+    const raw = (user && Array.isArray(user.projects) && user.projects.length > 0) ? user.projects : ['*'];
+    if (raw.includes('*') || (user && user.role === 'admin')) {
+      const fromCards = cards.map(c => String(c.project || '').trim()).filter(Boolean);
+      return Array.from(new Set([...DEFAULT_PROJECTS, ...fromCards]));
+    }
+    return Array.from(new Set(['General', ...raw]));
+  }
+
+  function populateProjectSelectors(user) {
+    const allowed = getAllowedProjectsForUser(user);
+    const filterEl = document.getElementById('projectFilterSelect');
+    if (filterEl) {
+      const prev = filterEl.value || activeProjectFilter || 'all';
+      filterEl.innerHTML = `<option value="all">📂 Semua Projek</option>` +
+        allowed.map(p => `<option value="${escapeHtml(p)}">📂 ${escapeHtml(p)}</option>`).join('');
+      filterEl.value = (prev === 'all' || allowed.includes(prev)) ? prev : 'all';
+      activeProjectFilter = filterEl.value;
+    }
+    const formProjEl = document.getElementById('formProject');
+    if (formProjEl) {
+      const prevForm = formProjEl.value || 'General';
+      formProjEl.innerHTML = allowed.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+      formProjEl.value = allowed.includes(prevForm) ? prevForm : 'General';
+    }
+  }
+
+  function applyUamTabAccess(user) {
+    const allowed = (user && Array.isArray(user.allowedTabs))
+      ? user.allowedTabs
+      : (UAM_ROLE_DEFAULT_TABS[(user && user.role) || 'viewer'] || UAM_ROLE_DEFAULT_TABS.viewer);
+
+    document.querySelectorAll('.domain-tab[data-domain]').forEach(tab => {
+      const domain = tab.getAttribute('data-domain');
+      if (domain === 'myboard') {
+        tab.style.display = (authEnabled && user && allowed.includes('myboard')) ? 'inline-flex' : 'none';
+        return;
+      }
+      if (!authEnabled) {
+        tab.style.display = 'inline-flex';
+        return;
+      }
+      tab.style.display = allowed.includes(domain) ? 'inline-flex' : 'none';
+    });
+
+    if (authEnabled && currentDomain && !allowed.includes(currentDomain)) {
+      const fallback = allowed.find(t => t !== 'myboard') || 'board';
+      switchDomain(fallback);
+    }
+  }
+
   function applyUserSession(user, showPill = true) {
     const pill = document.getElementById('authUserPill');
     const roleBadge = document.getElementById('authUserRoleBadge');
     const nameEl = document.getElementById('authUserName');
     const banner = document.getElementById('viewerBanner');
 
-    document.body.classList.remove('role-admin', 'role-editor', 'role-viewer');
+    document.body.classList.remove('role-admin', 'role-lead', 'role-editor', 'role-viewer');
 
     if (!user) {
       if (pill) pill.style.display = 'none';
@@ -409,7 +487,7 @@
       if (showPill && authEnabled) {
         pill.style.display = 'inline-flex';
         if (roleBadge) {
-          roleBadge.textContent = role === 'admin' ? 'Admin' : (role === 'editor' ? 'Editor' : 'Viewer');
+          roleBadge.textContent = getRoleDisplayLabel(role);
           roleBadge.className = `auth-role-badge role-${role}`;
         }
         if (nameEl) {
@@ -427,12 +505,10 @@
     if (banner) {
       banner.style.display = (authEnabled && role === 'viewer') ? 'flex' : 'none';
     }
-    // Refresh roster & My Tasks button visibility after session change
+    // Refresh roster & UAM tab visibility after session change
     loadTeamRoster();
-    const myBoardTab = document.getElementById('tabMyBoard');
-    if (myBoardTab) {
-      myBoardTab.style.display = (authEnabled && user) ? 'inline-flex' : 'none';
-    }
+    applyUamTabAccess(user);
+    populateProjectSelectors(user);
     if (user && isServerAvailable) {
       initRealtimeSync();
       if (authEnabled) loadMyCards().then(() => renderMyBoard());
@@ -562,29 +638,59 @@
         const users = await res.json();
         if (badge) badge.textContent = `${users.length} Pengguna`;
         if (users.length === 0) {
-          tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Belum ada pengguna.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Belum ada pengguna.</td></tr>`;
           return;
         }
 
         tbody.innerHTML = users.map(u => {
-          const roleClass = u.role === 'admin' ? 'role-admin' : (u.role === 'editor' ? 'role-editor' : 'role-viewer');
-          const roleLabel = u.role === 'admin' ? '👑 Admin' : (u.role === 'editor' ? '✏️ Editor' : '👁️ Viewer');
+          const roleClass = `role-${u.role || 'viewer'}`;
+          const roleLabel = u.role === 'admin'
+            ? '👑 Admin'
+            : (u.role === 'lead' ? '🛡️ Lead / QA' : (u.role === 'editor' ? '✏️ Editor' : '👁️ Viewer'));
           const isSelf = currentUser && currentUser.username === u.username;
+          const userTabs = Array.isArray(u.allowedTabs)
+            ? u.allowedTabs
+            : (UAM_ROLE_DEFAULT_TABS[u.role] || UAM_ROLE_DEFAULT_TABS.viewer);
+          const tabsHtml = UAM_TAB_META.map(t => {
+            const active = userTabs.includes(t.key);
+            const locked = u.role === 'admin';
+            return `<button type="button" class="uam-tab-chip ${active ? 'active' : ''} ${locked ? 'locked' : ''}" data-username="${escapeHtml(u.username)}" data-tab="${t.key}" ${locked ? 'disabled title="Admin selalu memiliki akses penuh"' : 'title="Klik untuk toggle akses tab"'}>${active ? '✓ ' : ''}${t.label}</button>`;
+          }).join('') + (u.hasCustomTabs && u.role !== 'admin'
+            ? `<button type="button" class="uam-tab-chip uam-tab-reset" data-username="${escapeHtml(u.username)}" title="Kembalikan ke default role">↺ Default</button>`
+            : '');
+
+          const userProjects = Array.isArray(u.projects) && u.projects.length > 0 ? u.projects : ['*'];
+          const isAllProjects = u.role === 'admin' || userProjects.includes('*');
+          const projectsHtml = (u.role === 'admin'
+            ? `<span class="uam-tab-chip active locked">★ Semua Projek</span>`
+            : `<button type="button" class="uam-tab-chip uam-proj-all ${isAllProjects ? 'active' : ''}" data-username="${escapeHtml(u.username)}" title="Izinkan semua projek">${isAllProjects ? '✓ ' : ''}★ Semua</button>` +
+              DEFAULT_PROJECTS.map(proj => {
+                const active = !isAllProjects && userProjects.some(p => p.toLowerCase() === proj.toLowerCase());
+                return `<button type="button" class="uam-tab-chip uam-proj-chip ${active ? 'active' : ''}" data-username="${escapeHtml(u.username)}" data-project="${escapeHtml(proj)}" title="Klik untuk toggle akses projek ${escapeHtml(proj)}">${active ? '✓ ' : ''}${escapeHtml(proj)}</button>`;
+              }).join(''));
+
           return `
             <tr>
               <td style="font-weight: 600; color: var(--text-primary);">${escapeHtml(u.username)}</td>
               <td>${escapeHtml(u.displayName || '-')}</td>
               <td>
                 ${isSelf ? `<span class="auth-role-badge ${roleClass}">${roleLabel}</span>` : `
-                  <select class="form-select user-role-select" data-username="${escapeHtml(u.username)}" style="padding: 3px 8px; font-size: 0.76rem; min-width: 115px;">
+                  <select class="form-select user-role-select" data-username="${escapeHtml(u.username)}" style="padding: 3px 8px; font-size: 0.76rem; min-width: 130px;">
                     <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>👑 Admin</option>
+                    <option value="lead" ${u.role === 'lead' ? 'selected' : ''}>🛡️ Lead / QA</option>
                     <option value="editor" ${u.role === 'editor' ? 'selected' : ''}>✏️ Editor</option>
                     <option value="viewer" ${u.role === 'viewer' ? 'selected' : ''}>👁️ Viewer</option>
                   </select>
                 `}
               </td>
+              <td>
+                <div class="uam-tabs-cell" data-username="${escapeHtml(u.username)}">${tabsHtml}</div>
+              </td>
+              <td>
+                <div class="uam-tabs-cell" data-username="${escapeHtml(u.username)}">${projectsHtml}</div>
+              </td>
               <td style="text-align: center;">
-                ${isSelf ? '<span style="font-size: 0.74rem; color: var(--text-muted);">(Akun Anda — edit di Profil)</span>' : `
+                ${isSelf ? '<span style="font-size: 0.74rem; color: var(--text-muted);">(Akun Anda)</span>' : `
                   <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center;">
                     <button type="button" class="btn btn-sm btn-secondary btn-change-password" data-username="${escapeHtml(u.username)}" style="padding: 2px 8px; font-size: 0.74rem;" title="Reset password jika pengguna lupa">
                       🔑 Reset
@@ -598,6 +704,54 @@
             </tr>
           `;
         }).join('');
+
+        tbody.querySelectorAll('.uam-tab-chip:not(.locked):not(.uam-tab-reset)').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const username = btn.getAttribute('data-username');
+            const tabKey = btn.getAttribute('data-tab');
+            const targetUser = users.find(x => x.username === username);
+            const currentTabs = Array.isArray(targetUser?.allowedTabs)
+              ? [...targetUser.allowedTabs]
+              : [...(UAM_ROLE_DEFAULT_TABS[targetUser?.role || 'viewer'] || [])];
+            const nextTabs = currentTabs.includes(tabKey)
+              ? currentTabs.filter(k => k !== tabKey)
+              : [...currentTabs, tabKey];
+            if (nextTabs.length === 0) {
+              alertToast('Minimal 1 tab harus tetap aktif.');
+              return;
+            }
+            handleUpdateUserTabs(username, nextTabs);
+          });
+        });
+
+        tbody.querySelectorAll('.uam-tab-reset').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const username = btn.getAttribute('data-username');
+            handleUpdateUserTabs(username, null);
+          });
+        });
+
+        tbody.querySelectorAll('.uam-proj-all').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const username = btn.getAttribute('data-username');
+            handleUpdateUserProjects(username, ['*']);
+          });
+        });
+
+        tbody.querySelectorAll('.uam-proj-chip').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const username = btn.getAttribute('data-username');
+            const proj = btn.getAttribute('data-project');
+            const targetUser = users.find(x => x.username === username);
+            const cur = (Array.isArray(targetUser?.projects) && !targetUser.projects.includes('*'))
+              ? [...targetUser.projects]
+              : ['General'];
+            const next = cur.some(p => p.toLowerCase() === proj.toLowerCase())
+              ? cur.filter(p => p.toLowerCase() !== proj.toLowerCase())
+              : [...cur, proj];
+            handleUpdateUserProjects(username, next.length > 0 ? next : ['General']);
+          });
+        });
 
         tbody.querySelectorAll('.user-role-select').forEach(sel => {
           sel.addEventListener('change', () => {
@@ -683,6 +837,48 @@
         submitBtn.disabled = false;
         submitBtn.innerHTML = '<span>Simpan Pengguna</span>';
       }
+    }
+  }
+
+  async function handleUpdateUserProjects(username, projects) {
+    if (!username) return;
+    try {
+      const res = await fetch(apiUrl('/api/auth/users/' + encodeURIComponent(username)), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ projects })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        alertToast(`Akses projek '${username}' diperbarui.`);
+        await loadUserList();
+      } else {
+        alertToast(data.error || 'Gagal memperbarui akses projek.');
+      }
+    } catch (err) {
+      alertToast('Gagal memperbarui akses projek: ' + err.message);
+    }
+  }
+
+  async function handleUpdateUserTabs(username, allowedTabs) {
+    if (!username) return;
+    try {
+      const res = await fetch(apiUrl('/api/auth/users/' + encodeURIComponent(username)), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ allowedTabs })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        alertToast(allowedTabs === null
+          ? `Akses tab '${username}' dikembalikan ke default role.`
+          : `Akses tab '${username}' diperbarui.`);
+        await loadUserList();
+      } else {
+        alertToast(data.error || 'Gagal memperbarui akses tab.');
+      }
+    } catch (err) {
+      alertToast('Gagal memperbarui akses tab: ' + err.message);
     }
   }
 
@@ -781,6 +977,73 @@
       alertBox.textContent = '';
     }
     modal.style.display = 'flex';
+  }
+
+  async function copyUserMcpConfig() {
+    try {
+      const res = await fetch(apiUrl('/api/auth/mcp-config'));
+      if (!res.ok) {
+        alertToast('Gagal mengambil konfigurasi MCP.');
+        return;
+      }
+      const cfg = await res.json();
+      await navigator.clipboard.writeText(JSON.stringify(cfg, null, 2));
+      alertToast('Config MCP berhasil disalin ke clipboard!');
+    } catch (err) {
+      alertToast('Gagal menyalin config MCP: ' + err.message);
+    }
+  }
+
+  async function copyAntigravitySkillCommand() {
+    try {
+      const res = await fetch(apiUrl('/api/auth/antigravity-skill-install'));
+      if (!res.ok) {
+        alertToast('Gagal membuat perintah setup PowerShell.');
+        return;
+      }
+      const data = await res.json();
+      await navigator.clipboard.writeText(data.installCommand || '');
+      alertToast('Perintah setup PS disalin! Buka PowerShell lalu Paste & Enter.');
+    } catch (err) {
+      alertToast('Gagal menyalin perintah setup PS: ' + err.message);
+    }
+  }
+
+  async function copyStdioMcpCommand() {
+    try {
+      const res = await fetch(apiUrl('/api/auth/mcp-stdio-install'));
+      if (!res.ok) {
+        alertToast('Gagal membuat perintah setup MCP Stdio.');
+        return;
+      }
+      const data = await res.json();
+      await navigator.clipboard.writeText(data.installCommand || '');
+      alertToast('Perintah setup MCP Stdio disalin! Buka PowerShell lalu Paste & Enter.');
+    } catch (err) {
+      alertToast('Gagal menyalin perintah setup MCP: ' + err.message);
+    }
+  }
+
+  async function downloadStdioMcpInstaller() {
+    try {
+      const res = await fetch(apiUrl('/api/auth/mcp-stdio-download'));
+      if (!res.ok) {
+        alertToast('Gagal mengunduh installer MCP.');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'install-wekeepit-mcp.ps1';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      alertToast('Installer install-wekeepit-mcp.ps1 berhasil diunduh!');
+    } catch (err) {
+      alertToast('Gagal mengunduh installer MCP: ' + err.message);
+    }
   }
 
   function closeProfileModal() {
@@ -929,6 +1192,8 @@
     if (domain === 'kanban') return 'Kanban Flow';
     if (domain === 'documents') return 'Dokumen Lokal';
     if (domain === 'search') return 'Hasil Pencarian';
+    if (domain === 'wedocit') return 'WeDocIt';
+    if (domain === 'werecordit') return 'WeRecordIt';
     return 'Notice Board';
   }
 
@@ -981,9 +1246,16 @@
     }).catch(() => {});
   }
 
+  let realtimeReconnectTimer = null;
+  let realtimeReconnectDelayMs = 3000;
+
   function initRealtimeSync() {
     if (!isServerAvailable || typeof EventSource === 'undefined') return;
     if (authEnabled && !currentUser) return;
+    if (realtimeReconnectTimer) {
+      clearTimeout(realtimeReconnectTimer);
+      realtimeReconnectTimer = null;
+    }
     if (realtimeEventSource) {
       try { realtimeEventSource.close(); } catch (_) {}
       realtimeEventSource = null;
@@ -992,6 +1264,27 @@
     try {
       const viewQuery = encodeURIComponent(getDomainLabel(currentDomain));
       realtimeEventSource = new EventSource(apiUrl(`/api/events?view=${viewQuery}`));
+      realtimeEventSource.onopen = () => {
+        realtimeReconnectDelayMs = 3000;
+        // Catch up any changes missed while disconnected
+        syncCardsFromServer();
+      };
+      realtimeEventSource.onerror = () => {
+        if (!realtimeEventSource || realtimeEventSource.readyState === EventSource.CLOSED) {
+          if (realtimeEventSource) {
+            try { realtimeEventSource.close(); } catch (_) {}
+            realtimeEventSource = null;
+          }
+          if (!realtimeReconnectTimer && isServerAvailable) {
+            const delay = realtimeReconnectDelayMs;
+            realtimeReconnectDelayMs = Math.min(realtimeReconnectDelayMs * 2, 30000);
+            realtimeReconnectTimer = setTimeout(() => {
+              realtimeReconnectTimer = null;
+              initRealtimeSync();
+            }, delay);
+          }
+        }
+      };
       realtimeEventSource.addEventListener('presence_updated', (e) => {
         try {
           const data = JSON.parse(e.data || '{}');
@@ -1449,6 +1742,14 @@
     if (cancelProfileModalBtn) cancelProfileModalBtn.addEventListener('click', closeProfileModal);
     const userProfileForm = document.getElementById('userProfileForm');
     if (userProfileForm) userProfileForm.addEventListener('submit', handleProfileSubmit);
+    const copyStdioMcpBtn = document.getElementById('copyStdioMcpBtn');
+    if (copyStdioMcpBtn) copyStdioMcpBtn.addEventListener('click', copyStdioMcpCommand);
+    const downloadStdioMcpBtn = document.getElementById('downloadStdioMcpBtn');
+    if (downloadStdioMcpBtn) downloadStdioMcpBtn.addEventListener('click', downloadStdioMcpInstaller);
+    const copyMcpConfigBtn = document.getElementById('copyMcpConfigBtn');
+    if (copyMcpConfigBtn) copyMcpConfigBtn.addEventListener('click', copyUserMcpConfig);
+    const copyAntigravitySkillBtn = document.getElementById('copyAntigravitySkillBtn');
+    if (copyAntigravitySkillBtn) copyAntigravitySkillBtn.addEventListener('click', copyAntigravitySkillCommand);
     document.querySelectorAll('.profile-status-preset').forEach(btn => {
       btn.addEventListener('click', () => {
         const statusInput = document.getElementById('profileStatusText');
@@ -2085,6 +2386,36 @@
       });
     }
 
+    // About modal
+    const aboutModal = document.getElementById('aboutModal');
+    const aboutModalBtn = document.getElementById('aboutModalBtn');
+    const closeAboutModalBtn = document.getElementById('closeAboutModalBtn');
+    const okAboutModalBtn = document.getElementById('okAboutModalBtn');
+    const openAboutModal = () => {
+      if (!aboutModal) return;
+      const serverEl = document.getElementById('aboutServerStatus');
+      const authEl = document.getElementById('aboutAuthStatus');
+      const statsEl = document.getElementById('aboutCardStats');
+      const mcpEl = document.getElementById('aboutMcpEndpoint');
+      if (serverEl) serverEl.textContent = isServerAvailable ? 'Online' : 'Offline (Lokal)';
+      if (authEl) authEl.textContent = authEnabled ? 'Aktif (Multi-User)' : 'Nonaktif (Single User)';
+      if (statsEl) {
+        const activeCount = cards.filter(c => !c.archived).length;
+        const archivedCount = cards.filter(c => c.archived).length;
+        statsEl.textContent = `${activeCount} / ${archivedCount}`;
+      }
+      if (mcpEl) mcpEl.textContent = `${window.location.origin}/mcp`;
+      showModalOverlay(aboutModal);
+    };
+    if (aboutModalBtn) aboutModalBtn.addEventListener('click', openAboutModal);
+    if (closeAboutModalBtn) closeAboutModalBtn.addEventListener('click', () => hideModalOverlay(aboutModal));
+    if (okAboutModalBtn) okAboutModalBtn.addEventListener('click', () => hideModalOverlay(aboutModal));
+    if (aboutModal) {
+      aboutModal.addEventListener('click', (e) => {
+        if (e.target === aboutModal) hideModalOverlay(aboutModal);
+      });
+    }
+
     document.getElementById('downloadJsonBtn').addEventListener('click', exportDataJson);
     const exportMdBtn = document.getElementById('exportMarkdownBtn');
     const exportExcelBtn = document.getElementById('exportExcelBtn');
@@ -2430,11 +2761,61 @@
     if (copyDocTextBtn) copyDocTextBtn.addEventListener('click', copyActiveViewerDocText);
     if (downloadDocFileBtn) downloadDocFileBtn.addEventListener('click', downloadActiveViewerDocFile);
 
+    // Card Detail Preview Modal Actions
+    const cardPreviewModal = document.getElementById('cardPreviewModal');
+    const closeCardPreviewModal = document.getElementById('closeCardPreviewModal');
+    const closeCardPreviewModalBtn = document.getElementById('closeCardPreviewModalBtn');
+    if (closeCardPreviewModal) closeCardPreviewModal.addEventListener('click', () => hideModalOverlay(cardPreviewModal));
+    if (closeCardPreviewModalBtn) closeCardPreviewModalBtn.addEventListener('click', () => hideModalOverlay(cardPreviewModal));
+    if (cardPreviewModal) {
+      cardPreviewModal.addEventListener('click', (e) => {
+        if (e.target === cardPreviewModal) hideModalOverlay(cardPreviewModal);
+      });
+    }
+
+    // Re-layout masonry grid on window resize
+    let masonryResizeTimer = null;
+    window.addEventListener('resize', () => {
+      if (currentDensity === 'free') return;
+      clearTimeout(masonryResizeTimer);
+      masonryResizeTimer = setTimeout(() => {
+        if (pinnedGrid) layoutMasonryGrid(pinnedGrid);
+        if (cardsGrid) layoutMasonryGrid(cardsGrid);
+      }, 90);
+    });
+
     // Dynamic auto-grow for formContent editor
     if (formContent) {
       formContent.addEventListener('input', () => {
         formContent.style.height = 'auto';
         formContent.style.height = Math.max(68, Math.min(180, formContent.scrollHeight)) + 'px';
+      });
+    }
+
+    // Visual Table / Excel-like Editor wiring
+    const toggleTableEditorBtn = document.getElementById('toggleTableEditorBtn');
+    const tableEditorAddRowBtn = document.getElementById('tableEditorAddRowBtn');
+    const tableEditorAddColBtn = document.getElementById('tableEditorAddColBtn');
+    if (toggleTableEditorBtn) {
+      toggleTableEditorBtn.addEventListener('click', () => {
+        const container = document.getElementById('tableEditorContainer');
+        const isActive = container && container.style.display !== 'none';
+        setTableEditorMode(!isActive);
+      });
+    }
+    if (tableEditorAddRowBtn) {
+      tableEditorAddRowBtn.addEventListener('click', () => {
+        tableEditorState.rows.push(new Array(tableEditorState.headers.length).fill(''));
+        renderTableEditorGrid();
+        syncTableEditorToFormContent();
+      });
+    }
+    if (tableEditorAddColBtn) {
+      tableEditorAddColBtn.addEventListener('click', () => {
+        tableEditorState.headers.push(`Kolom ${tableEditorState.headers.length + 1}`);
+        tableEditorState.rows.forEach(r => r.push(''));
+        renderTableEditorGrid();
+        syncTableEditorToFormContent();
       });
     }
 
@@ -2508,6 +2889,14 @@
     });
 
     // Card Form Submit
+    const projectFilterSelect = document.getElementById('projectFilterSelect');
+    if (projectFilterSelect) {
+      projectFilterSelect.addEventListener('change', () => {
+        activeProjectFilter = projectFilterSelect.value || 'all';
+        renderAll();
+      });
+    }
+
     cardForm.addEventListener('submit', handleCardFormSubmit);
 
     // Tag autocomplete in modal
@@ -2713,11 +3102,26 @@
 
     // Toggle view panels
     const myBoardView = document.getElementById('myBoardView');
+    const studioCollabView = document.getElementById('studioCollabView');
     if (boardView) boardView.style.display = (domain === 'board') ? 'block' : 'none';
     if (myBoardView) myBoardView.style.display = (domain === 'myboard') ? 'block' : 'none';
     if (kanbanView) kanbanView.style.display = (domain === 'kanban') ? 'block' : 'none';
     if (documentsView) documentsView.style.display = (domain === 'documents') ? 'block' : 'none';
     if (searchResultsView) searchResultsView.style.display = (domain === 'search') ? 'block' : 'none';
+    if (studioCollabView) {
+      const isStudio = domain === 'wedocit' || domain === 'werecordit';
+      studioCollabView.style.display = isStudio ? 'block' : 'none';
+      if (isStudio) {
+        const titleEl = document.getElementById('studioCollabTitle');
+        const bodyEl = document.getElementById('studioCollabBody');
+        if (titleEl) titleEl.textContent = domain === 'wedocit' ? '🧪 WeDocIt Studio (Playwright & EDV Docs)' : '🎬 WeRecordIt Studio (Demo & Snipping)';
+        if (bodyEl) {
+          bodyEl.innerHTML = domain === 'wedocit'
+            ? 'Tab kolaborasi <strong>WeDocIt</strong> aktif sesuai UAM. Siap dihubungkan ke <code>http://127.0.0.1:4400</code> untuk daftar spec, run test, &amp; export DOCX/PDF.'
+            : 'Tab kolaborasi <strong>WeRecordIt</strong> aktif sesuai UAM. Siap dihubungkan ke <code>http://127.0.0.1:4500</code> untuk daftar demo, video, &amp; snip.';
+        }
+      }
+    }
     if (domain === 'myboard') renderMyBoard();
 
     // Toggle Work Board header controls (only visible on Notice Board)
@@ -3166,7 +3570,7 @@
           <div class="doc-item-actions">
             ${doc.id ? `<button type="button" class="btn-doc-action btn-download-doc" title="Unduh Dokumen ke Perangkat Anda">⬇️ Unduh</button>` : ''}
             ${(!isViewer && useVaultExplorer) ? `<button type="button" class="btn-doc-action btn-delete-vault-doc" title="Hapus Berkas dari Vault" style="color:#ef4444;">🗑️</button>` : ''}
-            <button type="button" class="btn-doc-action btn-open-file" title="Buka berkas di server">📂 Buka</button>
+            <button type="button" class="btn-doc-action btn-open-file" title="Buka berkas">📂 Buka</button>
           </div>
         </td>
       `;
@@ -3195,7 +3599,7 @@
       }
 
       tr.querySelector('.btn-open-file').addEventListener('click', () => {
-        openLocalPath(doc.path, false);
+        openLocalPath(doc.path, false, doc.id);
       });
 
       indexedFilesTableBody.appendChild(tr);
@@ -3337,12 +3741,19 @@
       `;
 
       card.querySelector('.btn-open-file').addEventListener('click', () => {
-        openLocalPath(filePath, false);
+        openLocalPath(filePath, false, item.documentId || item.docId || item.id);
       });
 
-      card.querySelector('.btn-open-folder').addEventListener('click', () => {
-        openLocalPath(filePath, true);
-      });
+      const openFolderBtn = card.querySelector('.btn-open-folder');
+      if (openFolderBtn) {
+        if (!isLocalClientHost()) {
+          openFolderBtn.style.display = 'none';
+        } else {
+          openFolderBtn.addEventListener('click', () => {
+            openLocalPath(filePath, true);
+          });
+        }
+      }
 
       searchResultsList.appendChild(card);
     });
@@ -3379,12 +3790,31 @@
     if (searchPaginationBar) searchPaginationBar.style.display = 'none';
   }
 
-  async function openLocalPath(filePath, folderOnly = false) {
-    if (!filePath) return;
+  function isLocalClientHost() {
+    const host = (window.location.hostname || '').toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  }
+
+  async function openLocalPath(filePath, folderOnly = false, docId = null) {
+    if (!filePath && !docId) return;
     if (!isServerAvailable) {
       alert('Server lokal tidak aktif untuk membuka berkas.');
       return;
     }
+
+    // Remote client: never launch explorer.exe on the server; open/download on client instead
+    if (!isLocalClientHost()) {
+      if (folderOnly) {
+        alertToast('Buka folder Explorer hanya tersedia saat diakses langsung dari komputer host.');
+        return;
+      }
+      const query = docId
+        ? 'id=' + encodeURIComponent(docId)
+        : 'path=' + encodeURIComponent(filePath);
+      window.open(apiUrl('/api/vault/download?' + query + '&inline=1'), '_blank');
+      return;
+    }
+
     try {
       const res = await fetch(apiUrl('/api/open-file'), {
         method: 'POST',
@@ -3459,18 +3889,25 @@
 
   /**
    * Interactive multi-tag filter toggle:
-   * Clicking tag combines with '+' e.g. "link" -> "link+role"
+   * Clicking tag combines with '+' e.g. "#link" -> "#link+#role"
    */
   function handleTagChipClick(tag) {
-    if (!searchQuery) {
-      searchQuery = tag;
+    const cleanTag = String(tag || '').replace(/^#/, '').trim();
+    if (!cleanTag) return;
+    const tagToken = `#${cleanTag}`;
+
+    if (!searchQuery || !searchQuery.trim()) {
+      searchQuery = tagToken;
     } else {
-      const parts = searchQuery.split('+').map(p => p.trim().toLowerCase());
-      if (parts.includes(tag.toLowerCase())) {
-        const remaining = parts.filter(p => p !== tag.toLowerCase());
+      const parts = searchQuery.split('+').map(p => p.trim()).filter(Boolean);
+      const lowerClean = cleanTag.toLowerCase();
+      const hasTag = parts.some(p => p.replace(/^tag:/i, '').replace(/^#/, '').toLowerCase() === lowerClean);
+
+      if (hasTag) {
+        const remaining = parts.filter(p => p.replace(/^tag:/i, '').replace(/^#/, '').toLowerCase() !== lowerClean);
         searchQuery = remaining.join('+');
       } else {
-        searchQuery = `${searchQuery}+${tag}`;
+        searchQuery = `${parts.join('+')}+${tagToken}`;
       }
     }
 
@@ -3501,6 +3938,9 @@
     // Filter matching cards: strictly Notice Board notes (non-kanban, non-archived)
     const noticeCards = cards.filter(c => !c.archived && !isKanbanTask(c));
     let filtered = noticeCards.filter(card => metaEngine.matches(card, parsedQuery));
+    if (activeProjectFilter && activeProjectFilter !== 'all') {
+      filtered = filtered.filter(c => String(c.project || 'General').trim().toLowerCase() === activeProjectFilter.toLowerCase());
+    }
 
     // Tab-based filtering
     if (currentTab === 'pinned') {
@@ -3572,7 +4012,9 @@
     const isFree = currentDensity === 'free';
     
     if (isFree) {
+      container.classList.remove('masonry-active');
       container.classList.add('free-canvas');
+      container.style.height = '';
     } else {
       container.classList.remove('free-canvas');
     }
@@ -3582,14 +4024,23 @@
       container.appendChild(cardEl);
 
       if (isFree) {
+        cardEl.style.width = '';
         setupFreeCardPosition(cardEl, card, index, container);
         attachCardDrag(cardEl, card, container);
       } else {
         cardEl.style.position = '';
         cardEl.style.left = '';
         cardEl.style.top = '';
+        cardEl.style.width = '';
         cardEl.style.zIndex = '';
         cardEl.style.transform = '';
+
+        // Re-layout masonry when card images finish loading
+        cardEl.querySelectorAll('img').forEach(img => {
+          if (!img.complete) {
+            img.addEventListener('load', () => layoutMasonryGrid(container), { once: true });
+          }
+        });
       }
     });
 
@@ -3597,6 +4048,24 @@
       adjustFreeContainerHeight(container);
     } else {
       container.style.minHeight = '';
+      container.classList.remove('masonry-active');
+      container.style.height = '';
+      // Mark cards whose inner body overflows the uniform grid height so user can open Preview Detail
+      requestAnimationFrame(() => {
+        container.querySelectorAll(':scope > .card').forEach(el => {
+          el.style.position = '';
+          el.style.left = '';
+          el.style.top = '';
+          el.style.width = '';
+          const bodyClip = el.querySelector(':scope > .card-body-clip');
+          const target = bodyClip || el;
+          if (target.scrollHeight > target.clientHeight + 4) {
+            el.classList.add('is-overflowed');
+          } else {
+            el.classList.remove('is-overflowed');
+          }
+        });
+      });
     }
   }
 
@@ -3607,6 +4076,9 @@
     const parsedQuery = metaEngine.parseQuery(searchQuery);
     const kanbanTasks = cards.filter(c => !c.archived && isKanbanTask(c));
     let filteredTasks = kanbanTasks.filter(c => metaEngine.matches(c, parsedQuery));
+    if (activeProjectFilter && activeProjectFilter !== 'all') {
+      filteredTasks = filteredTasks.filter(c => String(c.project || 'General').trim().toLowerCase() === activeProjectFilter.toLowerCase());
+    }
 
     // My Tasks filter
     if (myTasksFilterActive && currentUser) {
@@ -4368,6 +4840,128 @@
     alertToast('Kartu berhasil dirapikan!');
   }
 
+  function layoutMasonryGrid(container) {
+    if (!container || currentDensity === 'free') return;
+    const cardEls = Array.from(container.querySelectorAll(':scope > .card'));
+    if (cardEls.length === 0) {
+      container.classList.remove('masonry-active');
+      container.style.height = '';
+      return;
+    }
+
+    const containerWidth = container.clientWidth;
+    if (!containerWidth || containerWidth <= 0) return;
+
+    const isCompact = currentDensity === 'compact';
+    const minColWidth = isCompact ? 210 : 260;
+    const gap = isCompact ? 9 : 14;
+    const cols = Math.max(1, Math.floor((containerWidth + gap) / (minColWidth + gap)));
+    const colWidth = (containerWidth - gap * (cols - 1)) / cols;
+
+    container.classList.add('masonry-active');
+    const colHeights = new Array(cols).fill(0);
+
+    // First pass: set width so heights reflect final wrapping
+    cardEls.forEach(el => {
+      el.style.position = 'absolute';
+      el.style.width = `${colWidth}px`;
+    });
+
+    // Second pass: place each card in shortest column (left-to-right)
+    cardEls.forEach(el => {
+      let bestCol = 0;
+      for (let c = 1; c < cols; c++) {
+        if (colHeights[c] < colHeights[bestCol]) {
+          bestCol = c;
+        }
+      }
+      const targetX = bestCol * (colWidth + gap);
+      const targetY = colHeights[bestCol];
+      el.style.left = `${targetX}px`;
+      el.style.top = `${targetY}px`;
+      colHeights[bestCol] += (el.offsetHeight || 160) + gap;
+    });
+
+    const maxH = Math.max(0, Math.max(...colHeights) - gap);
+    container.style.height = `${maxH}px`;
+  }
+
+  function openCardPreviewModal(card) {
+    const modal = document.getElementById('cardPreviewModal');
+    const titleEl = document.getElementById('cardPreviewTitle');
+    const dotEl = document.getElementById('cardPreviewColorDot');
+    const bodyEl = document.getElementById('cardPreviewBody');
+    const editBtn = document.getElementById('cardPreviewEditBtn');
+    if (!modal || !bodyEl) return;
+
+    if (titleEl) titleEl.textContent = card.title || 'Tanpa Judul';
+    if (dotEl) dotEl.style.background = card.color || '#6366f1';
+
+    bodyEl.innerHTML = '';
+
+    // Tags
+    if (Array.isArray(card.tags) && card.tags.length > 0) {
+      const tagsWrap = document.createElement('div');
+      tagsWrap.className = 'card-tags';
+      card.tags.forEach(t => {
+        const cleanTag = String(t || '').trim();
+        if (!cleanTag) return;
+        const pill = document.createElement('span');
+        pill.className = 'card-tag-pill';
+        pill.style.setProperty('--tag-color', metaEngine.getTagColor(cleanTag));
+        pill.textContent = `#${cleanTag}`;
+        tagsWrap.appendChild(pill);
+      });
+      bodyEl.appendChild(tagsWrap);
+    }
+
+    // Content (with full-width table rendering)
+    if (card.content) {
+      const contentDiv = document.createElement('div');
+      contentDiv.className = 'card-content';
+      contentDiv.style.fontSize = '0.9rem';
+      contentDiv.innerHTML = formatCardContent(card.content);
+      bodyEl.appendChild(contentDiv);
+    }
+
+    // Images
+    if (Array.isArray(card.images) && card.images.length > 0) {
+      const imgsGrid = document.createElement('div');
+      imgsGrid.className = 'card-images-grid';
+      card.images.forEach(img => {
+        if (!img || !img.url) return;
+        const thumb = document.createElement('img');
+        thumb.className = 'card-image-thumb';
+        thumb.src = apiUrl(img.url);
+        thumb.alt = img.name || 'Screenshot';
+        thumb.style.maxHeight = '260px';
+        thumb.addEventListener('click', () => {
+          openImageLightbox(apiUrl(img.url), img.name || card.title || 'Screenshot');
+        });
+        imgsGrid.appendChild(thumb);
+      });
+      bodyEl.appendChild(imgsGrid);
+    }
+
+    const attachmentsBox = createAttachmentsBox(card);
+    if (attachmentsBox) bodyEl.appendChild(attachmentsBox);
+
+    const metadataBox = createMetadataBox(card.metadata);
+    if (metadataBox) bodyEl.appendChild(metadataBox);
+
+    const checklistBox = createChecklistBox(card);
+    if (checklistBox) bodyEl.appendChild(checklistBox);
+
+    if (editBtn) {
+      editBtn.onclick = () => {
+        hideModalOverlay(modal);
+        openCardModal(card);
+      };
+    }
+
+    showModalOverlay(modal);
+  }
+
 
   function createCardElement(card) {
     const cardEl = document.createElement('div');
@@ -4395,9 +4989,13 @@
         ${isTask ? `<span class="card-status-badge status-${cardStatus}" title="Status: ${statusDef.label}">
           ${statusDef.icon} ${statusDef.label}
         </span>` : ''}
+        ${(card.project && card.project !== 'General') ? `<span class="card-project-badge" title="Projek: ${escapeHtml(card.project)}">📂 ${escapeHtml(card.project)}</span>` : ''}
         <h3 class="card-title">${escapeHtml(card.title || 'Tanpa Judul')}</h3>
       </div>
       <div class="card-actions">
+        <button class="card-action-btn" title="Lihat Detail / Perbesar" data-action="preview">
+          👁️
+        </button>
         <button class="card-action-btn pinned-btn ${card.pinned ? 'active' : ''}" title="${card.pinned ? 'Lepas Pin' : 'Pin ke Papan'}" data-action="pin">
           📌
         </button>
@@ -4437,6 +5035,17 @@
     const contentEl = document.createElement('div');
     contentEl.className = 'card-content';
     contentEl.innerHTML = formatCardContent(card.content || '');
+    if (contentEl.querySelector('.card-table-wrap')) {
+      const expandBtn = document.createElement('button');
+      expandBtn.type = 'button';
+      expandBtn.className = 'btn-expand-table';
+      expandBtn.textContent = '🔍 Perbesar Tabel / Detail';
+      expandBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openCardPreviewModal(card);
+      });
+      contentEl.appendChild(expandBtn);
+    }
 
     // Dynamic Metadata
     const metadataBox = createMetadataBox(card.metadata);
@@ -4452,7 +5061,10 @@
 
     // Assemble Card
     cardEl.appendChild(headerEl);
-    if (card.tags && card.tags.length > 0) cardEl.appendChild(tagsEl);
+    const bodyClip = document.createElement('div');
+    bodyClip.className = 'card-body-clip';
+
+    if (card.tags && card.tags.length > 0) bodyClip.appendChild(tagsEl);
     // Card images (screenshots stored on server disk)
     if (Array.isArray(card.images) && card.images.length > 0) {
       const imgsGrid = document.createElement('div');
@@ -4471,7 +5083,7 @@
         });
         imgsGrid.appendChild(thumb);
       });
-      cardEl.appendChild(imgsGrid);
+      bodyClip.appendChild(imgsGrid);
     }
     // Assignee chips (Kanban cards only - shown when task has assignees)
     if (Array.isArray(card.assignees) && card.assignees.length > 0) {
@@ -4486,15 +5098,35 @@
         chip.textContent = name.charAt(0).toUpperCase();
         assigneesRow.appendChild(chip);
       });
-      cardEl.appendChild(assigneesRow);
+      bodyClip.appendChild(assigneesRow);
     }
-    if (card.content) cardEl.appendChild(contentEl);
-    if (attachmentsBox) cardEl.appendChild(attachmentsBox);
-    if (metadataBox) cardEl.appendChild(metadataBox);
-    if (checklistBox) cardEl.appendChild(checklistBox);
+    if (card.content) bodyClip.appendChild(contentEl);
+    if (attachmentsBox) bodyClip.appendChild(attachmentsBox);
+    if (metadataBox) bodyClip.appendChild(metadataBox);
+    if (checklistBox) bodyClip.appendChild(checklistBox);
+
+    cardEl.appendChild(bodyClip);
     cardEl.appendChild(footerEl);
 
     // Card Action Events
+    const previewBtn = cardEl.querySelector('[data-action="preview"]');
+    if (previewBtn) {
+      previewBtn.addEventListener('click', () => {
+        openCardPreviewModal(card);
+      });
+    }
+
+    // Overflow "Lihat Detail" pill (shown via CSS when card.is-overflowed)
+    const overflowHint = document.createElement('button');
+    overflowHint.type = 'button';
+    overflowHint.className = 'card-overflow-hint';
+    overflowHint.textContent = '🔍 Lihat Selengkapnya';
+    overflowHint.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openCardPreviewModal(card);
+    });
+    cardEl.appendChild(overflowHint);
+
     cardEl.querySelector('[data-action="pin"]').addEventListener('click', () => {
       card.pinned = !card.pinned;
       card.updatedAt = new Date().toISOString();
@@ -4889,6 +5521,144 @@
     alertToast(`Kotak sampah telah dikosongkan. 🧹`);
   }
 
+  // --- VISUAL TABLE / EXCEL-LIKE EDITOR ---
+  let tableEditorState = { before: '', headers: ['Kolom 1', 'Kolom 2', 'Kolom 3'], rows: [['', '', '']], after: '' };
+
+  function parseMarkdownTableFromText(text) {
+    if (!text) return null;
+    const lines = String(text).split(/\r?\n/);
+    for (let i = 0; i + 1 < lines.length; i++) {
+      if (lines[i].trim().includes('|') && isMarkdownTableSeparator(lines[i + 1])) {
+        const headers = parseMarkdownTableRow(lines[i]);
+        let endIdx = i + 2;
+        const rows = [];
+        while (endIdx < lines.length && lines[endIdx].trim().includes('|') && lines[endIdx].trim() !== '') {
+          const parsedRow = parseMarkdownTableRow(lines[endIdx]);
+          rows.push(headers.map((_, idx) => parsedRow[idx] || ''));
+          endIdx++;
+        }
+        return {
+          before: lines.slice(0, i).join('\n'),
+          headers,
+          rows: rows.length ? rows : [new Array(headers.length).fill('')],
+          after: lines.slice(endIdx).join('\n')
+        };
+      }
+    }
+    return null;
+  }
+
+  function syncTableEditorToFormContent() {
+    if (!formContent) return;
+    const cleanCell = (v) => String(v || '').replace(/\|/g, '/').replace(/\r?\n/g, ' ').trim();
+    const { before, headers, rows, after } = tableEditorState;
+    const headerLine = '| ' + headers.map(h => cleanCell(h) || '-').join(' | ') + ' |';
+    const sepLine = '| ' + headers.map(() => '---').join(' | ') + ' |';
+    const rowLines = rows.map(r => '| ' + headers.map((_, idx) => cleanCell(r[idx])).join(' | ') + ' |');
+    const tableMd = [headerLine, sepLine, ...rowLines].join('\n');
+    const parts = [];
+    if (before && before.trim()) parts.push(before.trimEnd());
+    parts.push(tableMd);
+    if (after && after.trim()) parts.push(after.trimStart());
+    formContent.value = parts.join('\n');
+  }
+
+  function renderTableEditorGrid() {
+    const grid = document.getElementById('tableEditorGrid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    const thead = document.createElement('thead');
+    const headTr = document.createElement('tr');
+    tableEditorState.headers.forEach((h, colIdx) => {
+      const th = document.createElement('th');
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'table-editor-cell-input';
+      input.value = h;
+      input.placeholder = `Kolom ${colIdx + 1}`;
+      input.addEventListener('input', (e) => {
+        tableEditorState.headers[colIdx] = e.target.value;
+        syncTableEditorToFormContent();
+      });
+      th.appendChild(input);
+      headTr.appendChild(th);
+    });
+    const actionTh = document.createElement('th');
+    actionTh.className = 'table-editor-action-col';
+    actionTh.textContent = '';
+    headTr.appendChild(actionTh);
+    thead.appendChild(headTr);
+    grid.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    tableEditorState.rows.forEach((row, rowIdx) => {
+      const tr = document.createElement('tr');
+      tableEditorState.headers.forEach((_, colIdx) => {
+        const td = document.createElement('td');
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'table-editor-cell-input';
+        input.value = row[colIdx] || '';
+        input.addEventListener('input', (e) => {
+          tableEditorState.rows[rowIdx][colIdx] = e.target.value;
+          syncTableEditorToFormContent();
+        });
+        td.appendChild(input);
+        tr.appendChild(td);
+      });
+      const delTd = document.createElement('td');
+      delTd.className = 'table-editor-action-col';
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'table-editor-del-row';
+      delBtn.title = 'Hapus baris';
+      delBtn.textContent = '🗑️';
+      delBtn.addEventListener('click', () => {
+        if (tableEditorState.rows.length <= 1) {
+          tableEditorState.rows[0] = new Array(tableEditorState.headers.length).fill('');
+        } else {
+          tableEditorState.rows.splice(rowIdx, 1);
+        }
+        renderTableEditorGrid();
+        syncTableEditorToFormContent();
+      });
+      delTd.appendChild(delBtn);
+      tr.appendChild(delTd);
+      tbody.appendChild(tr);
+    });
+    grid.appendChild(tbody);
+  }
+
+  function setTableEditorMode(enabled) {
+    const container = document.getElementById('tableEditorContainer');
+    const toggleBtn = document.getElementById('toggleTableEditorBtn');
+    if (!container || !formContent) return;
+
+    if (enabled) {
+      const parsed = parseMarkdownTableFromText(formContent.value);
+      if (parsed) {
+        tableEditorState = parsed;
+      } else {
+        tableEditorState = {
+          before: formContent.value || '',
+          headers: ['Kolom 1', 'Kolom 2', 'Kolom 3'],
+          rows: [['', '', ''], ['', '', '']],
+          after: ''
+        };
+        syncTableEditorToFormContent();
+      }
+      renderTableEditorGrid();
+      formContent.style.display = 'none';
+      container.style.display = 'flex';
+      if (toggleBtn) toggleBtn.textContent = '📝 Teks / Markdown';
+    } else {
+      container.style.display = 'none';
+      formContent.style.display = '';
+      if (toggleBtn) toggleBtn.textContent = '📊 Editor Tabel';
+    }
+  }
+
   // --- CARD MODAL / FORM ---
   function updateCardTypeView(type) {
     const formContentGroup = document.getElementById('formContentGroup');
@@ -5018,6 +5788,19 @@
       formPriority.value = pInfo ? pInfo.key : '';
     }
 
+    const formProject = document.getElementById('formProject');
+    if (formProject) {
+      populateProjectSelectors(currentUser);
+      const cardProj = (card && card.project) ? String(card.project).trim() : (activeProjectFilter !== 'all' ? activeProjectFilter : 'General');
+      if (!Array.from(formProject.options).some(o => o.value === cardProj)) {
+        const opt = document.createElement('option');
+        opt.value = cardProj;
+        opt.textContent = cardProj;
+        formProject.appendChild(opt);
+      }
+      formProject.value = cardProj;
+    }
+
     if (card) {
       cardModalTitle.textContent = 'Edit Catatan';
       editCardId.value = card.id;
@@ -5025,6 +5808,8 @@
       formPinned.checked = !!card.pinned;
       formContent.value = card.content || '';
       formTags.value = Array.isArray(card.tags) ? card.tags.join(', ') : '';
+      const hasTable = Boolean(parseMarkdownTableFromText(card.content || ''));
+      setTableEditorMode(hasTable);
 
       selectedColor = card.color || '#6366f1';
       colorPickerPalette.querySelectorAll('.color-swatch').forEach(s => {
@@ -5075,6 +5860,7 @@
       }
     } else {
       cardModalTitle.textContent = 'Buat Catatan Baru';
+      setTableEditorMode(false);
       editCardId.value = '';
       initialType = 'note';
     }
@@ -5253,6 +6039,36 @@
     imgEl.src = src;
     if (capEl) capEl.textContent = caption;
     modal.style.display = 'flex';
+  }
+
+  async function copyUserMcpConfig() {
+    try {
+      const res = await fetch(apiUrl('/api/auth/mcp-config'));
+      if (!res.ok) {
+        alertToast('Gagal mengambil konfigurasi MCP.');
+        return;
+      }
+      const cfg = await res.json();
+      await navigator.clipboard.writeText(JSON.stringify(cfg, null, 2));
+      alertToast('Config MCP berhasil disalin ke clipboard!');
+    } catch (err) {
+      alertToast('Gagal menyalin config MCP: ' + err.message);
+    }
+  }
+
+  async function copyAntigravitySkillCommand() {
+    try {
+      const res = await fetch(apiUrl('/api/auth/antigravity-skill-install'));
+      if (!res.ok) {
+        alertToast('Gagal membuat perintah setup PowerShell.');
+        return;
+      }
+      const data = await res.json();
+      await navigator.clipboard.writeText(data.installCommand || '');
+      alertToast('Perintah setup PS disalin! Buka PowerShell lalu Paste & Enter.');
+    } catch (err) {
+      alertToast('Gagal menyalin perintah setup PS: ' + err.message);
+    }
   }
 
   function renderCardImagesEditor() {
@@ -5525,9 +6341,12 @@
     ].slice(0, 25);
 
     const existingCard = cards.find(c => c.id === id);
+    const formProject = document.getElementById('formProject');
+    const assignedProject = (formProject && formProject.value) ? formProject.value.trim() : ((existingCard && existingCard.project) ? existingCard.project : 'General');
     const cardPayload = {
       id,
       title,
+      project: assignedProject,
       status: assignedStatus,
       priority: assignedPriority,
       startDate: isKanban ? (formStartDate && formStartDate.value ? formStartDate.value : null) : null,
@@ -5663,7 +6482,7 @@
     renderAttachmentsEditor();
   }
 
-  function openDocViewerModal(att) {
+  async function openDocViewerModal(att) {
     if (!docViewerModal) return;
     activeViewerDoc = att;
     const meta = docEngine.getFileMeta(att.name);
@@ -5678,7 +6497,30 @@
     if (docViewerMeta) docViewerMeta.textContent = infoParts.join(' • ');
 
     if (docViewerContent) {
-      docViewerContent.textContent = att.textCorpus || 'Isi dokumen kosong atau tidak terdeteksi teks.';
+      if (att.textCorpus) {
+        docViewerContent.textContent = att.textCorpus;
+      } else if ((att.id || att.path) && isServerAvailable) {
+        docViewerContent.textContent = 'Memuat teks dokumen...';
+        showModalOverlay(docViewerModal);
+        try {
+          const query = att.id
+            ? 'id=' + encodeURIComponent(att.id)
+            : 'path=' + encodeURIComponent(att.path);
+          const res = await fetch(apiUrl('/api/documents/text?' + query));
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.text) {
+              att.textCorpus = data.text;
+              docViewerContent.textContent = data.text;
+              return;
+            }
+          }
+        } catch (err) {}
+        docViewerContent.textContent = 'Isi dokumen kosong atau tidak terdeteksi teks.';
+        return;
+      } else {
+        docViewerContent.textContent = 'Isi dokumen kosong atau tidak terdeteksi teks.';
+      }
     }
     showModalOverlay(docViewerModal);
   }
@@ -5698,7 +6540,18 @@
   }
 
   function downloadAttachment(att) {
-    if (!att || !att.data) {
+    if (!att) {
+      alertToast('Data file tidak tersedia untuk diunduh.');
+      return;
+    }
+    if (!att.data) {
+      if ((att.id || att.path) && isServerAvailable) {
+        const query = att.id
+          ? 'id=' + encodeURIComponent(att.id)
+          : 'path=' + encodeURIComponent(att.path);
+        window.open(apiUrl('/api/vault/download?' + query), '_blank');
+        return;
+      }
       alertToast('Data file tidak tersedia untuk diunduh.');
       return;
     }
@@ -6030,12 +6883,55 @@
       .replace(/'/g, '&#039;');
   }
 
+  function linkifyEscapedText(escaped) {
+    const urlPattern = /(https?:\/\/[^\s<]+)/g;
+    return escaped.replace(urlPattern, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  }
+
+  function isMarkdownTableSeparator(line) {
+    const trimmed = line.trim();
+    if (!trimmed.includes('|')) return false;
+    const cells = trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    return cells.length > 0 && cells.every(c => /^:?-{2,}:?$/.test(c));
+  }
+
+  function parseMarkdownTableRow(line) {
+    return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  }
+
   function formatCardContent(text) {
     if (!text) return '';
-    const escaped = escapeHtml(text);
-    // Auto-link URLs
-    const urlPattern = /(https?:\/\/[^\s]+)/g;
-    return escaped.replace(urlPattern, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    const lines = text.split(/\r?\n/);
+    const out = [];
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (
+        line.trim().includes('|') &&
+        i + 1 < lines.length &&
+        isMarkdownTableSeparator(lines[i + 1])
+      ) {
+        const headers = parseMarkdownTableRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim() !== '') {
+          rows.push(parseMarkdownTableRow(lines[i]));
+          i++;
+        }
+        const thead = `<thead><tr>${headers.map(h => `<th>${linkifyEscapedText(escapeHtml(h))}</th>`).join('')}</tr></thead>`;
+        const tbody = rows.length
+          ? `<tbody>${rows.map(r => `<tr>${headers.map((_, idx) => `<td>${linkifyEscapedText(escapeHtml(r[idx] || ''))}</td>`).join('')}</tr>`).join('')}</tbody>`
+          : '';
+        out.push(`<div class="card-table-wrap"><table class="card-md-table">${thead}${tbody}</table></div>`);
+        continue;
+      }
+
+      out.push(linkifyEscapedText(escapeHtml(line)));
+      i++;
+    }
+
+    return out.join('\n');
   }
 
   function formatTimeAgo(isoString) {
