@@ -5634,21 +5634,35 @@ body.font-mono * {
   border: 1px solid rgba(16, 185, 129, 0.38);
 }
 
+.modal-user-mgmt {
+  max-width: min(1120px, 95vw) !important;
+  width: 95vw !important;
+}
+
+.user-mgmt-table th,
+.user-mgmt-table td {
+  padding: 10px !important;
+  vertical-align: middle;
+}
+
 .uam-tabs-cell {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
   align-items: center;
-  max-width: 310px;
+  min-width: 210px;
+  max-width: 280px;
 }
 
 .uam-tab-chip {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 0.7rem;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface-elevated);
   color: var(--text-muted);
