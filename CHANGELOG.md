@@ -16,6 +16,9 @@ Format ini mengacu pada [Keep a Changelog](https://keepachangelog.com/id/1.0.0/)
   - Menambahkan tombol **🚀 Copy Setup MCP** dan **⬇️ Download MCP (.ps1)** di modal Profil Saya untuk memasang bridge Stdio MCP WeKeepIt ke Antigravity di komputer client mana pun.
 - **Modal Tentang WeKeepIt (`ℹ️ About`)**:
   - Menampilkan ringkasan fitur, status runtime, endpoint MCP, dan daftar lengkap tech stack aplikasi.
+- **Full Markdown Reader & Resizable Preview Modal (`🔍 Lihat Selengkapnya`)**:
+  - `formatCardContent()` kini merender Heading (`#`–`####`), **bold**, *italic*, ~~strikethrough~~, `inline code`, fenced code block, blockquote, list (`-` & `1.`), link `[label](url)`, horizontal rule, serta tabel Markdown secara aman.
+  - Modal detail catatan (`.modal-card-preview`) kini dapat di-resize langsung dari sudut maupun diperbesar/dinormalkan dengan tombol `⛶`.
 - **SSE Auto-Reconnect dengan Exponential Backoff**:
   - `EventSource` di `/api/events` otomatis menyambung ulang bertahap (`3s → 6s → 12s → 24s → 30s`) dan menyinkronkan perubahan kartu (`syncCardsFromServer`) saat koneksi pulih.
 

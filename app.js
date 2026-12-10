@@ -2765,6 +2765,19 @@
     const cardPreviewModal = document.getElementById('cardPreviewModal');
     const closeCardPreviewModal = document.getElementById('closeCardPreviewModal');
     const closeCardPreviewModalBtn = document.getElementById('closeCardPreviewModalBtn');
+    const toggleCardPreviewSizeBtn = document.getElementById('toggleCardPreviewSizeBtn');
+    if (toggleCardPreviewSizeBtn && cardPreviewModal) {
+      toggleCardPreviewSizeBtn.addEventListener('click', () => {
+        const dialog = cardPreviewModal.querySelector('.modal-card-preview');
+        if (!dialog) return;
+        const maximized = dialog.classList.toggle('is-maximized');
+        if (maximized) {
+          dialog.style.width = '';
+          dialog.style.height = '';
+        }
+        toggleCardPreviewSizeBtn.textContent = maximized ? '🗗' : '⛶';
+      });
+    }
     if (closeCardPreviewModal) closeCardPreviewModal.addEventListener('click', () => hideModalOverlay(cardPreviewModal));
     if (closeCardPreviewModalBtn) closeCardPreviewModalBtn.addEventListener('click', () => hideModalOverlay(cardPreviewModal));
     if (cardPreviewModal) {
@@ -4915,10 +4928,10 @@
       bodyEl.appendChild(tagsWrap);
     }
 
-    // Content (with full-width table rendering)
+    // Content (with full Markdown & table rendering)
     if (card.content) {
       const contentDiv = document.createElement('div');
-      contentDiv.className = 'card-content';
+      contentDiv.className = 'card-content md-rendered';
       contentDiv.style.fontSize = '0.9rem';
       contentDiv.innerHTML = formatCardContent(card.content);
       bodyEl.appendChild(contentDiv);
@@ -5034,6 +5047,7 @@
     // Content body
     const contentEl = document.createElement('div');
     contentEl.className = 'card-content';
+    contentEl.classList.add('md-rendered');
     contentEl.innerHTML = formatCardContent(card.content || '');
     if (contentEl.querySelector('.card-table-wrap')) {
       const expandBtn = document.createElement('button');
@@ -6899,16 +6913,58 @@
     return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
   }
 
+  function formatInlineMarkdown(rawText) {
+    if (!rawText) return '';
+    // Extract inline code & markdown links before escaping/auto-linking
+    const tokens = [];
+    const hold = (html) => {
+      const key = `@@MDTOK_${tokens.length}@@`;
+      tokens.push(html);
+      return key;
+    };
+
+    let work = String(rawText).replace(/`([^`]+)`/g, (_, code) => {
+      return hold(`<code class="md-inline-code">${escapeHtml(code)}</code>`);
+    });
+
+    work = work.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+      return hold(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`);
+    });
+
+    let escaped = linkifyEscapedText(escapeHtml(work));
+    escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    escaped = escaped.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+    escaped = escaped.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+
+    return escaped.replace(/@@MDTOK_(\d+)@@/g, (_, idx) => tokens[Number(idx)] || '');
+  }
+
   function formatCardContent(text) {
     if (!text) return '';
-    const lines = text.split(/\r?\n/);
+    const lines = String(text).split(/\r?\n/);
     const out = [];
     let i = 0;
 
     while (i < lines.length) {
       const line = lines[i];
+      const trimmed = line.trim();
+
+      // Fenced code block ```
+      if (trimmed.startsWith('```')) {
+        i++;
+        const codeLines = [];
+        while (i < lines.length && !lines[i].trim().startsWith('```')) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++; // consume closing ```
+        out.push(`<pre class="md-code-block"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+        continue;
+      }
+
+      // Markdown table
       if (
-        line.trim().includes('|') &&
+        trimmed.includes('|') &&
         i + 1 < lines.length &&
         isMarkdownTableSeparator(lines[i + 1])
       ) {
@@ -6919,19 +6975,92 @@
           rows.push(parseMarkdownTableRow(lines[i]));
           i++;
         }
-        const thead = `<thead><tr>${headers.map(h => `<th>${linkifyEscapedText(escapeHtml(h))}</th>`).join('')}</tr></thead>`;
+        const thead = `<thead><tr>${headers.map(h => `<th>${formatInlineMarkdown(h)}</th>`).join('')}</tr></thead>`;
         const tbody = rows.length
-          ? `<tbody>${rows.map(r => `<tr>${headers.map((_, idx) => `<td>${linkifyEscapedText(escapeHtml(r[idx] || ''))}</td>`).join('')}</tr>`).join('')}</tbody>`
+          ? `<tbody>${rows.map(r => `<tr>${headers.map((_, idx) => `<td>${formatInlineMarkdown(r[idx] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
           : '';
         out.push(`<div class="card-table-wrap"><table class="card-md-table">${thead}${tbody}</table></div>`);
         continue;
       }
 
-      out.push(linkifyEscapedText(escapeHtml(line)));
-      i++;
+      // Horizontal rule
+      if (/^([-*_])\1{2,}$/.test(trimmed)) {
+        out.push('<hr>');
+        i++;
+        continue;
+      }
+
+      // Heading (# to ####)
+      const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (headingMatch) {
+        const level = headingMatch[1].length;
+        out.push(`<h${level}>${formatInlineMarkdown(headingMatch[2])}</h${level}>`);
+        i++;
+        continue;
+      }
+
+      // Blockquote
+      if (trimmed.startsWith('>')) {
+        const quoteLines = [];
+        while (i < lines.length && lines[i].trim().startsWith('>')) {
+          quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+          i++;
+        }
+        out.push(`<blockquote>${quoteLines.map(formatInlineMarkdown).join('<br>')}</blockquote>`);
+        continue;
+      }
+
+      // Unordered list (- or *)
+      if (/^[-*]\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+          items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^[-*]\s+/, ''))}</li>`);
+          i++;
+        }
+        out.push(`<ul>${items.join('')}</ul>`);
+        continue;
+      }
+
+      // Ordered list (1. 2. ...)
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^\d+\.\s+/, ''))}</li>`);
+          i++;
+        }
+        out.push(`<ol>${items.join('')}</ol>`);
+        continue;
+      }
+
+      // Blank line -> spacer
+      if (trimmed === '') {
+        i++;
+        continue;
+      }
+
+      // Paragraph (group consecutive plain lines)
+      const paraLines = [];
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (
+          t === '' ||
+          t.startsWith('```') ||
+          t.startsWith('>') ||
+          /^(#{1,4})\s+/.test(t) ||
+          /^[-*]\s+/.test(t) ||
+          /^\d+\.\s+/.test(t) ||
+          /^([-*_])\1{2,}$/.test(t) ||
+          (t.includes('|') && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1]))
+        ) {
+          break;
+        }
+        paraLines.push(formatInlineMarkdown(lines[i]));
+        i++;
+      }
+      out.push(`<p>${paraLines.join('<br>')}</p>`);
     }
 
-    return out.join('\n');
+    return out.join('');
   }
 
   function formatTimeAgo(isoString) {
