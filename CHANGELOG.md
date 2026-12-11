@@ -12,8 +12,9 @@ Format ini mengacu pada [Keep a Changelog](https://keepachangelog.com/id/1.0.0/)
   - Menambahkan role **`lead`** di antara `admin` dan `editor` dengan izin akses tab kolaborasi (`WeDocIt` & `WeRecordIt`).
   - Mendukung pengaturan akses per tab menu (`allowedTabs`) dan per projek (`projects[]`, default `['*']` agar data & akun lama tetap aman tanpa error) di modal *Kelola Pengguna Tim*.
   - Menambahkan atribut `project` pada kartu (default `'General'`), filter projek di bar navigasi, badge projek di kartu, serta pembatasan visibilitas di `/api/cards` dan MCP (`wekeepit`).
-- **One-Click Stdio MCP Bridge Installer (`/api/auth/mcp-stdio-*`)**:
+- **One-Click Stdio MCP Bridge Installer (`/api/auth/mcp-stdio-*`) & Long-Lived MCP Token (`wkp_...`)**:
   - Menambahkan tombol **🚀 Copy Setup MCP** dan **⬇️ Download MCP (.ps1)** di modal Profil Saya untuk memasang bridge Stdio MCP WeKeepIt ke Antigravity di komputer client mana pun.
+  - Installer Stdio MCP kini otomatis memakai personal MCP token jangka panjang (`wkp_...`) yang tidak ikut kedaluwarsa oleh TTL sesi browser 7 hari, serta dapat di-rotate via `POST /api/auth/mcp-token/rotate`.
 - **Dukungan `🔒 My Board` di MCP (`board: "myboard"`)**:
   - Tool MCP `search_wekeepit`, `list_cards`, `get_card`, `create_card`, dan `update_card` kini mendukung papan pribadi `myboard` (`my-boards/<username>.json`) sesuai user yang terautentikasi, lengkap dengan broadcast live `my_cards_updated`.
 - **Reverse Proxy & Tab Redirect WeDocIt / WeRecordIt (`/wedocit/`, `/werecordit/`)**:

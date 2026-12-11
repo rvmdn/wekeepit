@@ -929,7 +929,9 @@ function createServerApp(options = {}) {
           sendJson(res, 401, { error: '401 Unauthorized' });
           return;
         }
-        const token = authManager.isAuthEnabled() ? (authManager.extractToken(req) || '') : '';
+        const token = authManager.isAuthEnabled()
+          ? (authManager.getOrCreateMcpToken(authUser.username) || authManager.extractToken(req) || '')
+          : '';
         const proto = (req.socket && req.socket.encrypted) ? 'https' : 'http';
         const hostHeader = req.headers.host || `127.0.0.1:${PORT}`;
         const serverUrl = `${proto}://${hostHeader}/mcp`;
@@ -950,6 +952,20 @@ function createServerApp(options = {}) {
         sendJson(res, 200, { serverUrl: bundle.serverUrl, installCommand: bundle.installCommand });
         return;
       }
+    }
+
+    if (pathname === '/api/auth/mcp-token/rotate' && req.method === 'POST') {
+      if (authManager.isAuthEnabled() && !authUser) {
+        sendJson(res, 401, { error: '401 Unauthorized' });
+        return;
+      }
+      try {
+        const newToken = authManager.rotateMcpToken(authUser ? authUser.username : 'local-owner');
+        sendJson(res, 200, { success: true, rotated: Boolean(newToken) });
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return;
     }
 
     if (pathname === '/api/auth/login') {

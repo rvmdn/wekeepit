@@ -562,6 +562,33 @@ class AuthManager {
     return null;
   }
 
+  getOrCreateMcpToken(username) {
+    if (!username) return null;
+    const cleanUser = String(username).trim().toLowerCase();
+    const users = this.loadUsers();
+    const idx = users.findIndex(u => u.username.toLowerCase() === cleanUser);
+    if (idx === -1) return null;
+    if (users[idx].mcpToken && typeof users[idx].mcpToken === 'string') {
+      return users[idx].mcpToken;
+    }
+    const token = 'wkp_' + crypto.randomBytes(32).toString('hex');
+    users[idx].mcpToken = token;
+    this.saveUsers(users);
+    return token;
+  }
+
+  rotateMcpToken(username) {
+    if (!username) return null;
+    const cleanUser = String(username).trim().toLowerCase();
+    const users = this.loadUsers();
+    const idx = users.findIndex(u => u.username.toLowerCase() === cleanUser);
+    if (idx === -1) throw new Error(`Pengguna '${cleanUser}' tidak ditemukan.`);
+    const token = 'wkp_' + crypto.randomBytes(32).toString('hex');
+    users[idx].mcpToken = token;
+    this.saveUsers(users);
+    return token;
+  }
+
   authenticateRequest(req) {
     // Desktop / Local Mode: bypass authentication if auth is disabled
     if (!this.authEnabled) {
@@ -579,7 +606,24 @@ class AuthManager {
     if (!token) return null;
 
     const session = this.sessions.get(token);
-    if (!session) return null;
+    if (!session) {
+      if (token.startsWith('wkp_')) {
+        const users = this.loadUsers();
+        const mcpUser = users.find(u => u.mcpToken && u.mcpToken === token);
+        if (mcpUser) {
+          return {
+            username: mcpUser.username,
+            role: mcpUser.role,
+            displayName: mcpUser.displayName || mcpUser.username,
+            allowedTabs: this.resolveAllowedTabs(mcpUser),
+            projects: this.resolveProjects(mcpUser),
+            authEnabled: true,
+            isMcpToken: true
+          };
+        }
+      }
+      return null;
+    }
 
     if (Date.now() > session.expiresAt) {
       this.sessions.delete(token);
