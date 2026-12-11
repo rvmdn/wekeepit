@@ -633,13 +633,24 @@ function createServerApp(options = {}) {
       writeJsonFile(dataFile, cards);
       cleanupOrphanVaultImages();
     },
+    readMyCards: (username) => {
+      const userFile = getUserBoardFile(username || 'local-owner');
+      const arr = readJsonFile(userFile, []);
+      return Array.isArray(arr) ? arr : [];
+    },
+    writeMyCards: (username, cards) => {
+      const userFile = getUserBoardFile(username || 'local-owner');
+      writeJsonFile(userFile, cards);
+      cleanupOrphanVaultImages();
+    },
     readSchema: () => readJsonFile(schemaFile, { fields: [], tagPalette: {} }),
     metaEngine,
     searchEngine,
     db,
     authManager,
     PERMISSIONS,
-    broadcastEvent
+    broadcastEvent,
+    broadcastToUser
   });
 
   function broadcastToUser(username, eventName, payload = {}) {

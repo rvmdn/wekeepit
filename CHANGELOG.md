@@ -14,6 +14,8 @@ Format ini mengacu pada [Keep a Changelog](https://keepachangelog.com/id/1.0.0/)
   - Menambahkan atribut `project` pada kartu (default `'General'`), filter projek di bar navigasi, badge projek di kartu, serta pembatasan visibilitas di `/api/cards` dan MCP (`wekeepit`).
 - **One-Click Stdio MCP Bridge Installer (`/api/auth/mcp-stdio-*`)**:
   - Menambahkan tombol **🚀 Copy Setup MCP** dan **⬇️ Download MCP (.ps1)** di modal Profil Saya untuk memasang bridge Stdio MCP WeKeepIt ke Antigravity di komputer client mana pun.
+- **Dukungan `🔒 My Board` di MCP (`board: "myboard"`)**:
+  - Tool MCP `search_wekeepit`, `list_cards`, `get_card`, `create_card`, dan `update_card` kini mendukung papan pribadi `myboard` (`my-boards/<username>.json`) sesuai user yang terautentikasi, lengkap dengan broadcast live `my_cards_updated`.
 - **Modal Tentang WeKeepIt (`ℹ️ About`)**:
   - Menampilkan ringkasan fitur, status runtime, endpoint MCP, dan daftar lengkap tech stack aplikasi.
 - **Full Markdown Reader & Resizable Preview Modal (`🔍 Lihat Selengkapnya`)**:

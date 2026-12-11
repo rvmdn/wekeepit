@@ -17,7 +17,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Search query or #tag (e.g. "ams", "#link+#ams", "port 8081")' },
-        scope: { type: 'string', enum: ['all', 'board', 'documents'], default: 'all' },
+        scope: { type: 'string', enum: ['all', 'board', 'myboard', 'documents'], default: 'all' },
         mode: { type: 'string', enum: ['all_terms', 'exact'], default: 'all_terms' },
         limit: { type: 'number', default: 15, minimum: 1, maximum: 50 }
       },
@@ -30,7 +30,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        board: { type: 'string', enum: ['all', 'notice', 'kanban'], default: 'all' },
+        board: { type: 'string', enum: ['all', 'notice', 'kanban', 'myboard'], default: 'all' },
         tag: { type: 'string', description: 'Filter by exact tag name (without #)' },
         priority: { type: 'string', description: 'Filter by priority (Urgent, High, Medium, Low)' },
         status: { type: 'string', description: 'Filter Kanban status (backlog, todo, progress, review, done)' },
@@ -81,7 +81,7 @@ const TOOLS = [
       properties: {
         title: { type: 'string', description: 'Card title' },
         content: { type: 'string', description: 'Card description / Markdown content (supports Markdown tables)' },
-        board: { type: 'string', enum: ['notice', 'kanban'], default: 'notice' },
+        board: { type: 'string', enum: ['notice', 'kanban', 'myboard'], default: 'notice' },
         status: { type: 'string', enum: ['backlog', 'todo', 'progress', 'review', 'done'], default: 'todo' },
         priority: { type: 'string', enum: ['Urgent', 'High', 'Medium', 'Low'] },
         tags: { type: 'array', items: { type: 'string' }, description: 'List of tags without #' },
@@ -120,13 +120,16 @@ function createMcpHandler(deps) {
   const {
     readCards,
     writeCards,
+    readMyCards,
+    writeMyCards,
     readSchema,
     metaEngine,
     searchEngine,
     db,
     authManager,
     PERMISSIONS,
-    broadcastEvent
+    broadcastEvent,
+    broadcastToUser
   } = deps;
 
   function toolTextResult(data, isError = false) {
@@ -156,7 +159,8 @@ function createMcpHandler(deps) {
       case 'search_wekeepit': {
         const query = String(args.query || '').trim();
         if (!query) return toolTextResult({ error: 'Parameter query wajib diisi.' }, true);
-        const scope = ['all', 'board', 'documents'].includes(args.scope) ? args.scope : 'all';
+        const ownerUsername = authUser ? authUser.username : 'local-owner';
+        const scope = ['all', 'board', 'myboard', 'documents'].includes(args.scope) ? args.scope : 'all';
         const mode = args.mode === 'exact' ? 'exact' : 'all_terms';
         const limit = Math.min(50, Math.max(1, Number(args.limit) || 15));
 
@@ -169,6 +173,17 @@ function createMcpHandler(deps) {
             count: matched.length,
             cards: matched.slice(0, limit).map(sanitizeCardSummary)
           };
+        }
+        if ((scope === 'myboard' || scope === 'all') && typeof readMyCards === 'function') {
+          const myCards = readMyCards(ownerUsername);
+          metaEngine.setSchema(readSchema());
+          const matchedMy = searchEngine.searchBoardCards(myCards, query, metaEngine);
+          if (scope === 'myboard' || matchedMy.length > 0) {
+            result.myboard = {
+              count: matchedMy.length,
+              cards: matchedMy.slice(0, limit).map(c => ({ ...sanitizeCardSummary(c), board: 'myboard' }))
+            };
+          }
         }
         if (scope === 'documents' || scope === 'all') {
           const docRes = searchEngine.searchDocuments(query, { mode, page: 1, limit });
@@ -186,12 +201,18 @@ function createMcpHandler(deps) {
         const pinnedOnly = Boolean(args.pinnedOnly);
         const limit = Math.min(100, Math.max(1, Number(args.limit) || 30));
 
-        let cards = readCards().filter(c => c && !c.archived && authManager.canAccessProject(authUser, c.project));
+        const ownerUsername = authUser ? authUser.username : 'local-owner';
+        let cards;
+        if (board === 'myboard') {
+          cards = (typeof readMyCards === 'function' ? readMyCards(ownerUsername) : []).filter(c => c && !c.archived);
+        } else {
+          cards = readCards().filter(c => c && !c.archived && authManager.canAccessProject(authUser, c.project));
+          if (board === 'notice') cards = cards.filter(c => !c.status);
+          else if (board === 'kanban') cards = cards.filter(c => Boolean(c.status));
+        }
         if (projectFilter) {
           cards = cards.filter(c => String(c.project || 'General').trim().toLowerCase() === projectFilter);
         }
-        if (board === 'notice') cards = cards.filter(c => !c.status);
-        else if (board === 'kanban') cards = cards.filter(c => Boolean(c.status));
         if (pinnedOnly) cards = cards.filter(c => Boolean(c.pinned));
         if (tagFilter) {
           cards = cards.filter(c => Array.isArray(c.tags) && c.tags.some(t => String(t).toLowerCase().trim() === tagFilter));
@@ -207,18 +228,26 @@ function createMcpHandler(deps) {
         }
         return toolTextResult({
           total: cards.length,
-          cards: cards.slice(0, limit).map(sanitizeCardSummary)
+          cards: cards.slice(0, limit).map(c => board === 'myboard' ? { ...sanitizeCardSummary(c), board: 'myboard' } : sanitizeCardSummary(c))
         });
       }
 
       case 'get_card': {
         const id = String(args.id || '').trim();
         if (!id) return toolTextResult({ error: 'Parameter id wajib diisi.' }, true);
-        const card = readCards().find(c => String(c.id) === id);
-        if (!card || !authManager.canAccessProject(authUser, card.project)) {
-          return toolTextResult({ error: `Kartu "${id}" tidak ditemukan.` }, true);
+        const sharedCard = readCards().find(c => String(c.id) === id);
+        if (sharedCard) {
+          if (!authManager.canAccessProject(authUser, sharedCard.project)) {
+            return toolTextResult({ error: `Kartu "${id}" tidak ditemukan.` }, true);
+          }
+          return toolTextResult(sharedCard);
         }
-        return toolTextResult(card);
+        const ownerUsername = authUser ? authUser.username : 'local-owner';
+        const myCard = typeof readMyCards === 'function'
+          ? readMyCards(ownerUsername).find(c => String(c.id) === id)
+          : null;
+        if (myCard) return toolTextResult(myCard);
+        return toolTextResult({ error: `Kartu "${id}" tidak ditemukan.` }, true);
       }
 
       case 'list_documents': {
@@ -334,6 +363,16 @@ function createMcpHandler(deps) {
           createdAt: now
         };
 
+        if (args.board === 'myboard' && typeof readMyCards === 'function' && typeof writeMyCards === 'function') {
+          const myCards = readMyCards(actor);
+          myCards.unshift(newCard);
+          writeMyCards(actor, myCards);
+          if (typeof broadcastToUser === 'function') {
+            broadcastToUser(actor, 'my_cards_updated', { count: myCards.length });
+          }
+          return toolTextResult({ success: true, card: { ...sanitizeCardSummary(newCard), board: 'myboard' } });
+        }
+
         const cards = readCards();
         cards.unshift(newCard);
         writeCards(cards);
@@ -348,12 +387,23 @@ function createMcpHandler(deps) {
         const id = String(args.id || '').trim();
         if (!id) return toolTextResult({ error: 'Parameter id wajib diisi.' }, true);
 
-        const cards = readCards();
-        const idx = cards.findIndex(c => String(c.id) === id);
+        const ownerUsername = authUser ? authUser.username : 'mcp';
+        let cards = readCards();
+        let idx = cards.findIndex(c => String(c.id) === id);
+        let isMyBoard = false;
+        if (idx === -1 && typeof readMyCards === 'function' && typeof writeMyCards === 'function') {
+          const myCards = readMyCards(ownerUsername);
+          const myIdx = myCards.findIndex(c => String(c.id) === id);
+          if (myIdx !== -1) {
+            cards = myCards;
+            idx = myIdx;
+            isMyBoard = true;
+          }
+        }
         if (idx === -1) return toolTextResult({ error: `Kartu "${id}" tidak ditemukan.` }, true);
 
         const card = cards[idx];
-        if (!authManager.canAccessProject(authUser, card.project)) {
+        if (!isMyBoard && !authManager.canAccessProject(authUser, card.project)) {
           return toolTextResult({ error: `403 Forbidden: Anda tidak memiliki akses ke project kartu ini.` }, true);
         }
         const now = new Date().toISOString();
@@ -396,6 +446,13 @@ function createMcpHandler(deps) {
         if (card.activity.length > 25) card.activity = card.activity.slice(0, 25);
 
         cards[idx] = card;
+        if (isMyBoard && typeof writeMyCards === 'function') {
+          writeMyCards(ownerUsername, cards);
+          if (typeof broadcastToUser === 'function') {
+            broadcastToUser(ownerUsername, 'my_cards_updated', { count: cards.length });
+          }
+          return toolTextResult({ success: true, card: { ...sanitizeCardSummary(card), board: 'myboard' } });
+        }
         writeCards(cards);
         broadcastEvent('cards_updated', { count: cards.length, cardId: card.id, by: actor });
         return toolTextResult({ success: true, card: sanitizeCardSummary(card) });
