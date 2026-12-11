@@ -16,6 +16,8 @@ Format ini mengacu pada [Keep a Changelog](https://keepachangelog.com/id/1.0.0/)
   - Menambahkan tombol **🚀 Copy Setup MCP** dan **⬇️ Download MCP (.ps1)** di modal Profil Saya untuk memasang bridge Stdio MCP WeKeepIt ke Antigravity di komputer client mana pun.
 - **Dukungan `🔒 My Board` di MCP (`board: "myboard"`)**:
   - Tool MCP `search_wekeepit`, `list_cards`, `get_card`, `create_card`, dan `update_card` kini mendukung papan pribadi `myboard` (`my-boards/<username>.json`) sesuai user yang terautentikasi, lengkap dengan broadcast live `my_cards_updated`.
+- **Reverse Proxy & Tab Redirect WeDocIt / WeRecordIt (`/wedocit/`, `/werecordit/`)**:
+  - Menambahkan reverse proxy terproteksi UAM di `server.js` ke `127.0.0.1:4400` (`WeDocIt`) dan `127.0.0.1:4500` (`WeRecordIt`), lengkap dengan embed `<iframe>` dan tombol **↗️ Buka di Tab Baru** pada tab kolaborasi WeKeepIt.
 - **Modal Tentang WeKeepIt (`ℹ️ About`)**:
   - Menampilkan ringkasan fitur, status runtime, endpoint MCP, dan daftar lengkap tech stack aplikasi.
 - **Full Markdown Reader & Resizable Preview Modal (`🔍 Lihat Selengkapnya`)**:

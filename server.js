@@ -686,6 +686,88 @@ function createServerApp(options = {}) {
     }
   }
 
+  function proxyStudioRequest(req, res, pathname, reqUrl, authUser) {
+    const targets = {
+      wedocit: { port: Number(process.env.WEDOCIT_PORT || 4400), label: 'WeDocIt Studio' },
+      werecordit: { port: Number(process.env.WERECORDIT_PORT || 4500), label: 'WeRecordIt Studio' }
+    };
+    const match = pathname.match(/^\/(wedocit|werecordit)(\/.*)?$/);
+    if (!match) return false;
+
+    const studioKey = match[1];
+    const subPath = match[2];
+    if (!subPath) {
+      res.writeHead(302, { Location: `/${studioKey}/${reqUrl.search || ''}` });
+      res.end();
+      return true;
+    }
+
+    if (authManager.isAuthEnabled()) {
+      if (!authUser) {
+        res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<h3>401 Unauthorized</h3><p>Silakan login di WeKeepIt terlebih dahulu.</p>');
+        return true;
+      }
+      const allowedTabs = authManager.resolveAllowedTabs(authUser);
+      if (!allowedTabs.includes(studioKey)) {
+        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<h3>403 Forbidden</h3><p>Akun Anda tidak memiliki akses tab <strong>${studioKey}</strong> di UAM.</p>`);
+        return true;
+      }
+    }
+
+    const target = targets[studioKey];
+    const targetPath = subPath + (reqUrl.search || '');
+    const fwdHeaders = { ...req.headers, host: `127.0.0.1:${target.port}` };
+    delete fwdHeaders['accept-encoding']; // ensure plain text for HTML/JS path rewriting
+
+    const proxyReq = http.request({
+      hostname: '127.0.0.1',
+      port: target.port,
+      path: targetPath,
+      method: req.method,
+      headers: fwdHeaders
+    }, (proxyRes) => {
+      const ct = String(proxyRes.headers['content-type'] || '').toLowerCase();
+      const isHtml = ct.includes('text/html');
+      const isJs = ct.includes('javascript');
+
+      if (!isHtml && !isJs) {
+        res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
+        proxyRes.pipe(res);
+        return;
+      }
+
+      const chunks = [];
+      proxyRes.on('data', c => chunks.push(c));
+      proxyRes.on('end', () => {
+        let text = Buffer.concat(chunks).toString('utf8');
+        const prefix = `/${studioKey}`;
+        text = text
+          .replace(/(['"`])\/(api|output)\//g, `$1${prefix}/$2/`)
+          .replace(/(src|href)=(['"])\/(?!\/)/g, `$1=$2${prefix}/`);
+        if (isHtml && !/<base\b/i.test(text)) {
+          text = text.replace(/<head([^>]*)>/i, `<head$1><base href="${prefix}/">`);
+        }
+        const outHeaders = { ...proxyRes.headers };
+        delete outHeaders['content-length'];
+        outHeaders['content-length'] = Buffer.byteLength(text, 'utf8');
+        res.writeHead(proxyRes.statusCode || 200, outHeaders);
+        res.end(text);
+      });
+    });
+
+    proxyReq.on('error', (err) => {
+      if (!res.headersSent) {
+        res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<div style="font-family:sans-serif;padding:24px;color:#e2e8f0;background:#0f172a;min-height:100vh;"><h3>⚠️ ${target.label} sedang tidak aktif</h3><p>Server lokal di port <code>${target.port}</code> belum menyala (${err.code || err.message}).</p><button onclick="location.reload()" style="padding:8px 14px;border-radius:6px;border:none;background:#6366f1;color:#fff;cursor:pointer;">🔄 Coba Lagi</button></div>`);
+      }
+    });
+
+    req.pipe(proxyReq);
+    return true;
+  }
+
   const requestHandler = async (req, res) => {
     // 1. Host Header Validation (Prevent DNS Rebinding attacks)
     const host = req.headers.host || '';
@@ -745,6 +827,11 @@ function createServerApp(options = {}) {
 
     // Authentication & Session Context
     const authUser = authManager.authenticateRequest(req);
+
+    // Reverse proxy to WeDocIt (:4400) & WeRecordIt (:4500) under WeKeepIt URL
+    if (proxyStudioRequest(req, res, pathname, reqUrl, authUser)) {
+      return;
+    }
 
     // --- Authentication & Session API ---
     if (pathname === '/api/auth/config') {

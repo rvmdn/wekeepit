@@ -3137,12 +3137,21 @@
       studioCollabView.style.display = isStudio ? 'block' : 'none';
       if (isStudio) {
         const titleEl = document.getElementById('studioCollabTitle');
-        const bodyEl = document.getElementById('studioCollabBody');
+        const openLink = document.getElementById('studioCollabOpenLink');
+        const reloadBtn = document.getElementById('studioCollabReloadBtn');
+        const frame = document.getElementById('studioCollabFrame');
+        const targetUrl = domain === 'wedocit' ? '/wedocit/' : '/werecordit/';
         if (titleEl) titleEl.textContent = domain === 'wedocit' ? '🧪 WeDocIt Studio (Playwright & EDV Docs)' : '🎬 WeRecordIt Studio (Demo & Snipping)';
-        if (bodyEl) {
-          bodyEl.innerHTML = domain === 'wedocit'
-            ? 'Tab kolaborasi <strong>WeDocIt</strong> aktif sesuai UAM. Siap dihubungkan ke <code>http://127.0.0.1:4400</code> untuk daftar spec, run test, &amp; export DOCX/PDF.'
-            : 'Tab kolaborasi <strong>WeRecordIt</strong> aktif sesuai UAM. Siap dihubungkan ke <code>http://127.0.0.1:4500</code> untuk daftar demo, video, &amp; snip.';
+        if (openLink) openLink.setAttribute('href', targetUrl);
+        if (frame && frame.getAttribute('data-studio') !== domain) {
+          frame.setAttribute('data-studio', domain);
+          frame.src = apiUrl(targetUrl);
+        }
+        if (reloadBtn && !reloadBtn.dataset.bound) {
+          reloadBtn.dataset.bound = '1';
+          reloadBtn.addEventListener('click', () => {
+            if (frame) frame.src = apiUrl(frame.getAttribute('data-studio') === 'werecordit' ? '/werecordit/' : '/wedocit/');
+          });
         }
       }
     }

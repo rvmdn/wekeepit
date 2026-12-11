@@ -537,17 +537,18 @@
 
       <!-- ================= VIEW 4: COLLAB STUDIO (WEDOCIT / WERECORDIT) ================= -->
       <div id="studioCollabView" class="view-panel" style="display: none;">
-        <div class="stat-card" style="padding: 20px; max-width: 760px; margin: 12px auto;">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
-            <div>
-              <h2 id="studioCollabTitle" style="margin: 0 0 6px 0; font-size: 1.15rem;">🧪 WeDocIt Studio</h2>
-              <p id="studioCollabDesc" style="margin: 0; font-size: 0.85rem; color: var(--text-secondary);">Panel kolaborasi terintegrasi untuk role Admin, Lead / QA, atau pengguna yang diberi akses tab via UAM.</p>
+        <div class="studio-collab-shell" style="display: flex; flex-direction: column; height: calc(100vh - 165px); min-height: 520px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-surface);">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface-elevated); flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <h2 id="studioCollabTitle" style="margin: 0; font-size: 1rem;">🧪 WeDocIt Studio</h2>
+              <span id="studioCollabBadge" class="auth-role-badge role-lead">UAM Enabled</span>
             </div>
-            <span id="studioCollabBadge" class="auth-role-badge role-lead">UAM Enabled</span>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <button type="button" id="studioCollabReloadBtn" class="btn btn-sm btn-secondary">🔄 Muat Ulang</button>
+              <a id="studioCollabOpenLink" href="/wedocit/" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary" style="text-decoration: none;">↗️ Buka di Tab Baru</a>
+            </div>
           </div>
-          <div id="studioCollabBody" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-subtle); font-size: 0.84rem; color: var(--text-secondary);">
-            Siap dihubungkan ke endpoint lokal WeDocIt (<code>:4400</code>) dan WeRecordIt (<code>:4500</code>).
-          </div>
+          <iframe id="studioCollabFrame" src="about:blank" style="flex: 1 1 auto; width: 100%; border: none; background: #0f172a;"></iframe>
         </div>
       </div>
 
