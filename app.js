@@ -1011,7 +1011,8 @@
 
   async function copyStdioMcpCommand() {
     try {
-      const res = await fetch(apiUrl('/api/auth/mcp-stdio-install'));
+      const target = document.getElementById('mcpClientTarget')?.value || 'all';
+      const res = await fetch(apiUrl(`/api/auth/mcp-stdio-install?target=${encodeURIComponent(target)}`));
       if (!res.ok) {
         alertToast('Gagal membuat perintah setup MCP Stdio.');
         return;
@@ -1026,7 +1027,8 @@
 
   async function downloadStdioMcpInstaller() {
     try {
-      const res = await fetch(apiUrl('/api/auth/mcp-stdio-download'));
+      const target = document.getElementById('mcpClientTarget')?.value || 'all';
+      const res = await fetch(apiUrl(`/api/auth/mcp-stdio-download?target=${encodeURIComponent(target)}`));
       if (!res.ok) {
         alertToast('Gagal mengunduh installer MCP.');
         return;

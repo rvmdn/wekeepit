@@ -1232,10 +1232,16 @@
           <div style="border-top: 1px solid var(--border-subtle); padding-top: 10px; margin-top: 2px;">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
               <div>
-                <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">🔌 Integrasi AI (MCP / Skill Antigravity)</div>
-                <div style="font-size: 0.72rem; color: var(--text-muted);">Salin config MCP atau perintah PowerShell untuk pasang skill CLI WeKeepIt di client.</div>
+                <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">🔌 Integrasi AI (MCP / Skill Antigravity &amp; Claude)</div>
+                <div style="font-size: 0.72rem; color: var(--text-muted);">Pilih target AI client (Antigravity, Claude Code, Claude Desktop) lalu salin setup atau unduh installer.</div>
               </div>
-              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                <select id="mcpClientTarget" class="input-field" style="width: auto; min-width: 170px; padding: 4px 8px; font-size: 0.75rem; height: 30px;">
+                  <option value="all">Semua Client (AGY + Claude)</option>
+                  <option value="antigravity">Antigravity IDE</option>
+                  <option value="claude-code">Claude Code CLI</option>
+                  <option value="claude-desktop">Claude Desktop</option>
+                </select>
                 <button type="button" id="copyStdioMcpBtn" class="btn btn-sm btn-primary" style="white-space: nowrap;">🚀 Copy Setup MCP</button>
                 <button type="button" id="downloadStdioMcpBtn" class="btn btn-sm btn-secondary" style="white-space: nowrap;">⬇️ Download MCP (.ps1)</button>
                 <button type="button" id="copyAntigravitySkillBtn" class="btn btn-sm btn-secondary" style="white-space: nowrap;">⚡ Copy Setup PS</button>

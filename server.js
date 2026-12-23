@@ -356,7 +356,7 @@ function buildAntigravitySkillInstall(serverUrl, token) {
   };
 }
 
-function buildStdioMcpInstall(serverUrl, token) {
+function buildStdioMcpInstall(serverUrl, token, target = 'all') {
   const escPs = (v) => String(v || '').replace(/'/g, "''");
   const bridgeSource = `#!/usr/bin/env node
 'use strict';
@@ -463,30 +463,53 @@ rl.on('line', (line) => {
 });
 `;
 
+  const cleanTarget = ['antigravity', 'claude-code', 'claude-desktop', 'all'].includes(String(target || '').toLowerCase())
+    ? String(target).toLowerCase()
+    : 'all';
+
   const bridgeB64 = Buffer.from(bridgeSource, 'utf8').toString('base64');
+  const targetSteps = [];
+  if (cleanTarget === 'antigravity' || cleanTarget === 'all') {
+    targetSteps.push('Upsert-WeKeepItMcp "$env:USERPROFILE\\.gemini\\config\\mcp_config.json" "Antigravity"');
+  }
+  if (cleanTarget === 'claude-code' || cleanTarget === 'all') {
+    targetSteps.push('Upsert-WeKeepItMcp "$env:USERPROFILE\\.claude.json" "Claude Code"');
+  }
+  if (cleanTarget === 'claude-desktop') {
+    targetSteps.push('Upsert-WeKeepItMcp "$env:APPDATA\\Claude\\claude_desktop_config.json" "Claude Desktop"');
+  } else if (cleanTarget === 'all') {
+    targetSteps.push('if (Test-Path "$env:APPDATA\\Claude") { Upsert-WeKeepItMcp "$env:APPDATA\\Claude\\claude_desktop_config.json" "Claude Desktop" }');
+  }
+
   const steps = [
     '$ErrorActionPreference = "Stop"',
     '$d = "$env:USERPROFILE\\.gemini\\wekeepit-mcp"',
-    '$cfgDir = "$env:USERPROFILE\\.gemini\\config"',
-    '$cfgPath = "$cfgDir\\mcp_config.json"',
-    'New-Item -ItemType Directory -Force -Path $d, $cfgDir | Out-Null',
+    'New-Item -ItemType Directory -Force -Path $d | Out-Null',
     `[IO.File]::WriteAllBytes("$d\\mcp-server.js", [Convert]::FromBase64String('${bridgeB64}'))`,
     '$scriptPath = ("$d\\mcp-server.js") -replace "\\\\", "/"',
-    '$cfg = @{ mcpServers = @{} }',
-    'if (Test-Path $cfgPath) { $raw = Get-Content $cfgPath -Raw; if ($raw -and $raw.Trim()) { try { $parsed = $raw | ConvertFrom-Json; if ($parsed.mcpServers) { $ht = @{}; $parsed.mcpServers.PSObject.Properties | ForEach-Object { $ht[$_.Name] = $_.Value }; $cfg.mcpServers = $ht } } catch {} } }',
     `$envMap = @{ WEKEEPIT_URL = '${escPs(serverUrl)}' }`,
     ...(token ? [`$envMap.WEKEEPIT_TOKEN = '${escPs(token)}'`] : []),
-    '$cfg.mcpServers["wekeepit"] = @{ command = "node"; args = @($scriptPath); env = $envMap }',
-    '[IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))',
-    'Write-Host "WeKeepIt Stdio MCP terpasang di $cfgPath" -ForegroundColor Green'
+    '$mcpEntry = @{ command = "node"; args = @($scriptPath); env = $envMap }',
+    'function Upsert-WeKeepItMcp([string]$cfgPath, [string]$label) {',
+    '  $cfgDir = Split-Path -Parent $cfgPath',
+    '  if ($cfgDir -and -not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null }',
+    '  $cfg = @{ mcpServers = @{} }',
+    '  if (Test-Path $cfgPath) { $raw = Get-Content $cfgPath -Raw; if ($raw -and $raw.Trim()) { try { $parsed = $raw | ConvertFrom-Json; $rootHt = @{}; $parsed.PSObject.Properties | ForEach-Object { $rootHt[$_.Name] = $_.Value }; $cfg = $rootHt; if ($parsed.mcpServers) { $ht = @{}; $parsed.mcpServers.PSObject.Properties | ForEach-Object { $ht[$_.Name] = $_.Value }; $cfg.mcpServers = $ht } else { $cfg.mcpServers = @{} } } catch {} } }',
+    '  $cfg.mcpServers["wekeepit"] = $mcpEntry',
+    '  [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))',
+    '  Write-Host "WeKeepIt Stdio MCP terpasang ($label) di $cfgPath" -ForegroundColor Green',
+    '}',
+    ...targetSteps
   ];
 
-  const scriptUrl = serverUrl.replace(/\/mcp$/, '/api/auth/mcp-stdio-script');
+  const baseScriptUrl = serverUrl.replace(/\/mcp$/, '/api/auth/mcp-stdio-script');
+  const scriptUrl = cleanTarget === 'all' ? baseScriptUrl : `${baseScriptUrl}?target=${encodeURIComponent(cleanTarget)}`;
   const authHeader = token ? ` -H 'Authorization: Bearer ${escPs(token)}'` : '';
   const installCommand = `$s = curl.exe -fsSk --max-time 15 '${escPs(scriptUrl)}'${authHeader} | Out-String; if ($LASTEXITCODE -eq 0 -and $s) { iex $s }`;
 
   return {
     serverUrl,
+    target: cleanTarget,
     installCommand,
     installScript: steps.join('\r\n')
   };
@@ -935,7 +958,9 @@ function createServerApp(options = {}) {
         const proto = (req.socket && req.socket.encrypted) ? 'https' : 'http';
         const hostHeader = req.headers.host || `127.0.0.1:${PORT}`;
         const serverUrl = `${proto}://${hostHeader}/mcp`;
-        const bundle = buildStdioMcpInstall(serverUrl, token);
+        const reqUrl = new URL(req.url, 'http://localhost');
+        const target = reqUrl.searchParams.get('target') || 'all';
+        const bundle = buildStdioMcpInstall(serverUrl, token, target);
         if (pathname === '/api/auth/mcp-stdio-download') {
           res.writeHead(200, {
             'Content-Type': 'application/octet-stream',

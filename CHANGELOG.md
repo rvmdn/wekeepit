@@ -5,6 +5,15 @@ Format ini mengacu pada [Keep a Changelog](https://keepachangelog.com/id/1.0.0/)
 
 ---
 
+## [2.8.1] - 2026-12-23
+
+### Ditambahkan (Added)
+- **Multi-Client Stdio MCP Setup (Antigravity, Claude Code CLI, & Claude Desktop)**:
+  - Menambahkan dropdown pilihan target AI client (`#mcpClientTarget`: **Semua Client (AGY + Claude)**, **Antigravity IDE**, **Claude Code CLI**, dan **Claude Desktop**) pada modal **Profil Saya** di `index.html` & `app.js`.
+  - Memperbarui `buildStdioMcpInstall()` dan endpoint `/api/auth/mcp-stdio-*` di `server.js` untuk mendukung parameter `?target=all|antigravity|claude-code|claude-desktop`, menyinkronkan blok `mcpServers.wekeepit` secara aman (UTF-8 tanpa BOM) ke `~/.gemini/config/mcp_config.json`, `~/.claude.json`, dan `%APPDATA%\Claude\claude_desktop_config.json`.
+
+---
+
 ## [2.8.0] - 2026-12-10
 
 ### Ditambahkan (Added)
